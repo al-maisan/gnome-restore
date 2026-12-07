@@ -6,8 +6,12 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -99,21 +103,98 @@ func TestExports(t *testing.T) {
 
 func TestShellExe(t *testing.T) {
 	for _, c := range []struct {
-		exe  string
-		want bool
+		exe, path string
+		ok        bool
 	}{
-		{"/usr/bin/gnome-shell", true},
-		{"/usr/bin/gnome-shell (deleted)", true},
-		{"/usr/bin/python3.14", false},
-		{"/tmp/gnome-shell/evil", false},
-		{"/usr/libexec/gnome-shell-calendar-server", false},
-		{"/usr/bin/gnome-shell (deleted) (deleted)", false},
-		{"", false},
+		{"/usr/bin/gnome-shell", "/usr/bin/gnome-shell", true},
+		{"/usr/bin/gnome-shell (deleted)", "/usr/bin/gnome-shell", true},
+		{"/usr/bin/python3.14", "", false},
+		{"/tmp/gnome-shell/evil", "", false},
+		{"/usr/libexec/gnome-shell-calendar-server", "", false},
+		{"/usr/bin/gnome-shell (deleted) (deleted)", "", false},
+		{"", "", false},
 	} {
-		if got := shellExe(c.exe); got != c.want {
-			t.Errorf("shellExe(%q) = %v, want %v", c.exe, got, c.want)
+		path, ok := shellExe(c.exe)
+		if ok != c.ok || ok && path != c.path {
+			t.Errorf("shellExe(%q) = %q, %v", c.exe, path, ok)
 		}
 	}
+}
+
+// fakeInfo is an lstat result.
+type fakeInfo struct {
+	mode fs.FileMode
+	uid  uint32
+}
+
+func (f fakeInfo) Name() string       { return "" }
+func (f fakeInfo) Size() int64        { return 0 }
+func (f fakeInfo) Mode() fs.FileMode  { return f.mode }
+func (f fakeInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeInfo) IsDir() bool        { return f.mode.IsDir() }
+func (f fakeInfo) Sys() any           { return &syscall.Stat_t{Uid: f.uid} }
+
+func TestTrustedPath(t *testing.T) {
+	dir, file := fakeInfo{fs.ModeDir | 0o755, 0}, fakeInfo{0o755, 0}
+	tree := func(over map[string]fakeInfo) func(string) (fs.FileInfo, error) {
+		m := map[string]fakeInfo{"/": dir, "/usr": dir, "/usr/bin": dir, "/usr/bin/gnome-shell": file}
+		for k, v := range over {
+			m[k] = v
+		}
+		return func(p string) (fs.FileInfo, error) {
+			if fi, ok := m[p]; ok {
+				return fi, nil
+			}
+			return nil, fs.ErrNotExist
+		}
+	}
+	const sh = "/usr/bin/gnome-shell"
+	for _, c := range []struct {
+		name, path string
+		over       map[string]fakeInfo
+		ok         bool
+	}{
+		{"root-owned", sh, nil, true},
+		{"read-only dirs", sh, map[string]fakeInfo{"/": {fs.ModeDir | 0o555, 0}}, true},
+		{"user-owned file", sh, map[string]fakeInfo{sh: {0o755, 1000}}, false},
+		{"user-owned dir in the chain", sh, map[string]fakeInfo{"/usr": {fs.ModeDir | 0o755, 1000}}, false},
+		{"group-writable dir", sh, map[string]fakeInfo{"/usr/bin": {fs.ModeDir | 0o775, 0}}, false},
+		{"world-writable file", sh, map[string]fakeInfo{sh: {0o757, 0}}, false},
+		{"world-writable sticky root dir", sh, map[string]fakeInfo{"/": {fs.ModeDir | fs.ModeSticky | 0o777, 0}}, false},
+		{"symlink file", sh, map[string]fakeInfo{sh: {fs.ModeSymlink | 0o777, 0}}, false},
+		{"symlink in the chain", sh, map[string]fakeInfo{"/usr/bin": {fs.ModeSymlink | 0o777, 0}}, false},
+		{"non-regular file", sh, map[string]fakeInfo{sh: {fs.ModeNamedPipe | 0o755, 0}}, false},
+		{"file is a dir", sh, map[string]fakeInfo{sh: dir}, false},
+		{"missing (deleted, not replaced)", "/usr/bin/gone/gnome-shell", nil, false},
+		{"relative path", "usr/bin/gnome-shell", nil, false},
+		{"not clean", "/usr/bin/../bin/gnome-shell", nil, false},
+		{"empty", "", nil, false},
+	} {
+		if err := trustedPath(c.path, tree(c.over)); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestTrustedPathOnDisk(t *testing.T) {
+	self, err := os.Readlink("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := trustedPath(self, os.Lstat); err == nil {
+		t.Errorf("the test binary %s is trusted", self)
+	}
+	for _, p := range []string{"/usr/bin/env", "/bin/env"} {
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			continue
+		}
+		if err := trustedPath(real, os.Lstat); err != nil {
+			t.Errorf("%s: %v", real, err)
+		}
+		return
+	}
+	t.Skip("no env binary")
 }
 
 func TestPinResolve(t *testing.T) {
@@ -172,6 +253,9 @@ func privateBus(t *testing.T) string {
 	t.Helper()
 	path, err := exec.LookPath("dbus-daemon")
 	if err != nil {
+		if os.Getenv("GR_REQUIRE_BUS") != "" {
+			t.Fatal("no dbus-daemon, and GR_REQUIRE_BUS is set")
+		}
 		t.Skip("no dbus-daemon")
 	}
 	cmd := exec.Command(path, "--session", "--nofork", "--print-address=1", "--address=unix:dir="+t.TempDir())

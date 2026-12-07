@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
@@ -155,16 +157,50 @@ func (c *Client) isShell(ctx context.Context, name string) error {
 	if err != nil {
 		return fmt.Errorf("%s owner %s: %w", shellName, name, err)
 	}
-	if !shellExe(exe) {
+	path, ok := shellExe(exe)
+	if !ok {
 		return fmt.Errorf("%s owner %s is %q, not gnome-shell", shellName, name, exe)
+	}
+	if err := trustedPath(path, os.Lstat); err != nil {
+		return fmt.Errorf("%s owner %s: untrusted gnome-shell: %w", shellName, name, err)
 	}
 	return nil
 }
 
-// shellExe reports whether <exe>, a /proc/PID/exe link, is gnome-shell. A
-// binary replaced by an upgrade reads "<path> (deleted)".
-func shellExe(exe string) bool {
-	return filepath.Base(strings.TrimSuffix(exe, " (deleted)")) == "gnome-shell"
+// shellExe returns the path of <exe>, a /proc/PID/exe link, if it is named
+// gnome-shell. A binary replaced by an upgrade reads "<path> (deleted)"; the
+// path is then checked as it is now.
+func shellExe(exe string) (string, bool) {
+	path := strings.TrimSuffix(exe, " (deleted)")
+	return path, filepath.Base(path) == "gnome-shell"
+}
+
+// trustedPath checks that only root can have changed the binary at <path>:
+// it is a regular file, and it and every directory up to / are owned by
+// root and not writable by group or others. Symlinks are refused; <lstat>
+// is os.Lstat but for tests.
+func trustedPath(path string, lstat func(string) (fs.FileInfo, error)) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("%q is not a clean absolute path", path)
+	}
+	for p, file := path, true; ; p, file = filepath.Dir(p), false {
+		fi, err := lstat(p)
+		if err != nil {
+			return err
+		}
+		if file && !fi.Mode().IsRegular() || !file && !fi.IsDir() {
+			return fmt.Errorf("%s: unexpected file type %s", p, fi.Mode().Type())
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 {
+			return fmt.Errorf("%s is not owned by root", p)
+		}
+		if fi.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("%s is writable by group or others", p)
+		}
+		if p == "/" {
+			return nil
+		}
+	}
 }
 
 func (c *Client) pid(ctx context.Context, name string) (uint32, error) {

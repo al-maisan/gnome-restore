@@ -97,9 +97,14 @@ refuse to rewrite such a file.
   its interface.
 - gnome-shell claims `org.gnome.Shell` with `ALLOW_REPLACEMENT` (checked in
   51.1), so any process of the user can take that name too. The owner is
-  therefore trusted only if `/proc/PID/exe` of its process is `gnome-shell`
-  (also "`gnome-shell (deleted)`" after an upgrade), and its unique name is
-  then pinned for the client's life. A later new owner is warned about once
+  therefore trusted only if `/proc/PID/exe` of its process is a file named
+  `gnome-shell` that only root can have changed: a regular file, and it and
+  every directory up to `/` owned by root and not writable by group or
+  others, no symlinks. After an upgrade the link reads
+  "`gnome-shell (deleted)`"; the file now at that path is checked. A
+  gnome-shell built and run from the user's home is not trusted (accepted
+  cost). The trusted owner's unique name is then pinned for the client's
+  life. A later new owner is warned about once
   and ignored; unique names are never reused, so once gnome-shell is gone
   calls just fail (a new gnome-shell means a new login, and systemd restarts
   the daemon with it).

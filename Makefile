@@ -53,8 +53,9 @@ copr:
 
 publish: release ppa copr
 
+# The D-Bus tests start their own dbus-daemon; here they must not be skipped.
 test:
-	go test -race ./...
+	GR_REQUIRE_BUS=1 go test -race ./...
 
 # Tests of the packaging scripts; no network.
 test-ppa:
