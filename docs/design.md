@@ -86,6 +86,18 @@ refuse to rewrite such a file.
   atomically (temp file + rename). Window titles are private data and are not
   logged.
 - The extension caps workspace index (35), monitor, coordinates and sizes so a
-  bad caller cannot create thousands of workspaces.
+  bad caller cannot create thousands of workspaces. `Place` refuses geometry
+  over 4096 bytes and window ids that are not short digit strings before
+  parsing anything.
+- With fixed workspaces the extension never adds a workspace: mutter would
+  save the higher count in `num-workspaces` for good. A window for a
+  workspace past the last one goes to the last one.
 - Any process of the user on the session bus can call `List`/`Place`; that is
-  the trust level of the session itself.
+  the trust level of the session itself. Flatpak apps are refused: the
+  extension shares gnome-shell's bus connection, and xdg-dbus-proxy lets an
+  app that may talk to *any* gnome-shell name reach it. The extension asks
+  the bus for the caller's PID and, like xdg-desktop-portal, treats it as
+  sandboxed if `/proc/<pid>/root/.flatpak-info` exists (Flatpak's D-Bus proxy
+  has one too). A caller it cannot check, e.g. one that has exited, is
+  refused as well. All of this is asynchronous, so it never blocks the shell.
+- The extension logs a warning if another process holds its bus name.
