@@ -94,3 +94,41 @@ func TestWindows(t *testing.T) {
 		t.Fatalf("no extension: %+v", r)
 	}
 }
+
+func TestShow(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"brave-browser", "brave-browser"},
+		{"Tor Browser", "Tor Browser"},
+		{"Ünïcode", "Ünïcode"},
+		{"evil\x1b]0;pwned\x07", `"evil\x1b]0;pwned\a"`},
+		{"rtl\u202eexe", `"rtl\u202eexe"`},
+		{"nb\u00a0space", `"nb\u00a0space"`},
+		{" padded", `" padded"`},
+		{"#hash", `"#hash"`},
+		{"", `""`},
+		{"bad\xffutf8", `"bad\xffutf8"`},
+	} {
+		if got := show(c.in); got != c.want {
+			t.Errorf("show(%q) = %s, want %s", c.in, got, c.want)
+		}
+	}
+}
+
+func TestOutputQuotesOddNames(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "exclude")
+	os.WriteFile(p, []byte("rtl\u202eexe\n"), 0o644)
+	r := runCmd(t, p, []window.Window{{Class: "evil\x1b[2J"}}, nil, "windows")
+	if r.code != 0 || strings.ContainsAny(r.stdout, "\x1b\u202e") ||
+		!strings.Contains(r.stdout, `"evil\x1b[2J"`) || !strings.Contains(r.stdout, `"rtl\u202eexe"`) {
+		t.Fatalf("windows: %+v", r)
+	}
+	if r := runCmd(t, p, nil, nil, "exclude"); r.stdout != "\"rtl\\u202eexe\"\n" {
+		t.Fatalf("exclude list: %+v", r)
+	}
+	if r := runCmd(t, p, nil, nil, "include", "rtl\u202eexe", "x\u202e"); r.stdout != "included: \"rtl\\u202eexe\"\nnot excluded: \"x\\u202e\"\n" {
+		t.Fatalf("include: %+v", r)
+	}
+	if r := runCmd(t, p, nil, nil, "exclude", "bad\x1bname"); r.code != 1 || strings.Contains(r.stderr, "\x1b") {
+		t.Fatalf("error: %+v", r)
+	}
+}

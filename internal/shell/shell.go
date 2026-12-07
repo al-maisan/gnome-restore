@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/godbus/dbus/v5"
@@ -44,11 +45,40 @@ func Connect() (*Client, error) {
 // Close closes the connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
-// Ready reports whether the extension is enabled and on the bus.
+// ErrNotShell means another process than gnome-shell owns the extension's
+// bus name; it is not talked to.
+var ErrNotShell = errors.New(busName + " is not owned by gnome-shell")
+
+// Ready reports whether the extension is enabled and on the bus, owned by
+// gnome-shell's connection.
 func (c *Client) Ready(ctx context.Context) (bool, error) {
-	var ok bool
-	err := c.conn.BusObject().CallWithContext(ctx, busDaemon+".NameHasOwner", 0, busName).Store(&ok)
-	return ok, err
+	ext, err := c.owner(ctx, busName)
+	if err != nil {
+		return false, err
+	}
+	sh, err := c.owner(ctx, shellName)
+	if err != nil {
+		return false, err
+	}
+	if err := sameOwner(ext, sh); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (c *Client) owner(ctx context.Context, name string) (string, error) {
+	var o string
+	err := c.conn.BusObject().CallWithContext(ctx, busDaemon+".GetNameOwner", 0, name).Store(&o)
+	return o, err
+}
+
+// sameOwner checks that the extension's name owner <ext> is gnome-shell's
+// <sh>.
+func sameOwner(ext, sh string) error {
+	if ext == "" || ext != sh {
+		return fmt.Errorf("%w (owner %q, gnome-shell %q)", ErrNotShell, ext, sh)
+	}
+	return nil
 }
 
 // ShellPID returns gnome-shell's PID; it changes with every login.

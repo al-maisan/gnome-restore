@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/al-maisan/gnome-restore/internal/shell"
 	"github.com/al-maisan/gnome-restore/internal/state"
 	"github.com/al-maisan/gnome-restore/internal/window"
 )
@@ -34,6 +35,10 @@ type Store interface {
 var Spawners = map[string]Spawner{
 	"org.gnome.Terminal": {Command: "gnome-terminal", WindowArg: "--window"},
 }
+
+// maxSpawn caps the windows a spawner opens at login: any app can claim a
+// spawner's wm_class and get up to state.MaxWindows windows saved.
+const maxSpawn = 16
 
 // Spawner describes how to open n windows of an app.
 type Spawner struct {
@@ -89,6 +94,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		st = state.State{}
 	}
 	saved := d.keep(st.Windows)
+	st.Windows = saved // excluded apps are never written again
 	if st.Session != d.Session && len(saved) > 0 {
 		d.restore(ctx, saved)
 		if ctx.Err() != nil {
@@ -105,12 +111,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	} else if st.Session == d.Session {
 		d.Log.Info("layout already restored in this session")
 	}
-	d.track(ctx, st.Windows)
+	d.track(ctx, saved)
 	return nil
 }
 
 func (d *Daemon) waitReady(ctx context.Context) error {
-	logged := false
+	logged, warned := false, false
 	for {
 		cctx, cancel := context.WithTimeout(ctx, d.CallTimeout)
 		ok, err := d.Shell.Ready(cctx)
@@ -118,7 +124,13 @@ func (d *Daemon) waitReady(ctx context.Context) error {
 		if ok {
 			return nil
 		}
-		if !logged {
+		switch {
+		case errors.Is(err, shell.ErrNotShell):
+			if !warned {
+				d.Log.Warn("another process holds the extension's bus name, waiting", "err", err)
+				warned = true
+			}
+		case !logged:
 			d.Log.Info("waiting for the gnome-restore extension", "err", err)
 			logged = true
 		}
@@ -189,6 +201,10 @@ func (d *Daemon) spawn(current []window.Window, r *Restorer) {
 		n := r.Pending(class) - open[class]
 		if n <= 0 {
 			continue
+		}
+		if n > maxSpawn {
+			d.Log.Warn("too many windows to open, opening fewer", "command", sp.Command, "missing", n, "max", maxSpawn)
+			n = maxSpawn
 		}
 		args := make([]string, n)
 		for i := range args {

@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -69,4 +70,22 @@ func TestWatchSessionOverEndsWhenClosed(t *testing.T) {
 	ch := make(chan *dbus.Signal)
 	close(ch)
 	watchSessionOver(":1.5", ch) // must return
+}
+
+func TestSameOwner(t *testing.T) {
+	for _, c := range []struct {
+		ext, sh string
+		ok      bool
+	}{
+		{":1.5", ":1.5", true},
+		{":1.9", ":1.5", false}, // squatter
+		{"", "", false},
+		{"", ":1.5", false},
+		{":1.5", "", false},
+	} {
+		err := sameOwner(c.ext, c.sh)
+		if (err == nil) != c.ok || err != nil && !errors.Is(err, ErrNotShell) {
+			t.Errorf("sameOwner(%q, %q) = %v", c.ext, c.sh, err)
+		}
+	}
 }

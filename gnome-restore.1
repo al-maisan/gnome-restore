@@ -31,7 +31,8 @@ seconds, never when no window is open, and never after GNOME starts to end
 the session, so a logout cannot overwrite it.
 After the next login, new windows are matched to saved ones of the same app
 by title, otherwise by the order they were opened, for up to 2 minutes.
-Terminal windows (GNOME Terminal) are opened for it, in the home directory.
+Terminal windows (GNOME Terminal) are opened for it, in the home directory,
+at most 16.
 .PP
 Apps on the exclude list are never saved or restored; the running daemon
 picks up changes to the list at once.
@@ -40,6 +41,9 @@ An
 is a window's WM_CLASS, as the
 .B windows
 command shows it.
+The commands show names with unprintable characters or outer spaces
+Go\-quoted, like
+.BR """a\(rsx1bb""" .
 .SH COMMANDS
 .TP
 .B windows

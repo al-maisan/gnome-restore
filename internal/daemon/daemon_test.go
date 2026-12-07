@@ -3,15 +3,19 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/al-maisan/gnome-restore/internal/shell"
 	"github.com/al-maisan/gnome-restore/internal/state"
 	"github.com/al-maisan/gnome-restore/internal/window"
 )
@@ -222,5 +226,70 @@ func TestRunDoesNotSaveExcludedApps(t *testing.T) {
 	defer st.mu.Unlock()
 	if len(st.st.Windows) != 2 {
 		t.Fatalf("change not applied: %+v", st.st.Windows)
+	}
+}
+
+// squatShell is not ready while another process holds the bus name.
+type squatShell struct {
+	*fakeShell
+	mu     sync.Mutex
+	squats int
+}
+
+func (s *squatShell) Ready(context.Context) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.squats > 0 {
+		s.squats--
+		return false, fmt.Errorf("%w (test)", shell.ErrNotShell)
+	}
+	return true, nil
+}
+
+func TestWaitReadyWarnsOnceWhileNameIsSquatted(t *testing.T) {
+	sh := &squatShell{fakeShell: &fakeShell{placed: map[string]window.Geometry{}}, squats: 5}
+	var started []string
+	d := testDaemon(sh, &memStore{}, "s", &started)
+	var logs bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	if err := d.waitReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 || sh.squats != 0 {
+		t.Fatalf("%d warnings, %d squats left:\n%s", n, sh.squats, logs.String())
+	}
+}
+
+func TestSpawnIsCapped(t *testing.T) {
+	var saved []window.Window
+	for i := range 40 {
+		saved = append(saved, win(fmt.Sprint("o", i), "org.gnome.Terminal", "t", uint64(i), 0))
+	}
+	var started []string
+	d := testDaemon(&fakeShell{}, &memStore{}, "s", &started)
+	var logs bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	d.spawn(nil, NewRestorer(saved))
+	if len(started) != 1+maxSpawn || !strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("started %d args, log:\n%s", len(started), logs.String())
+	}
+}
+
+func TestRunDropsExcludedAppsFromRestoredState(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "old", Windows: []window.Window{
+		win("o1", "brave", "Mail", 1, 3),
+		win("o2", "slack", "Slack", 2, 2),
+	}}}
+	var started []string
+	d := testDaemon(sh, st, "new", &started)
+	d.Excluded = func() map[string]bool { return map[string]bool{"slack": true} }
+	d.RestoreTimeout = 20 * time.Millisecond
+	runFor(d, 50*time.Millisecond)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.saves == 0 || st.st.Session != "new" || len(st.st.Windows) != 1 || st.st.Windows[0].Class != "brave" {
+		t.Fatalf("saved %d times: %+v", st.saves, st.st)
 	}
 }

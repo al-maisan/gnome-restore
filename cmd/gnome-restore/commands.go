@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/al-maisan/gnome-restore/internal/exclude"
 	"github.com/al-maisan/gnome-restore/internal/shell"
@@ -52,7 +55,7 @@ func command(name string, args []string, e env) int {
 				return fail(err)
 			}
 			for _, c := range classes {
-				fmt.Fprintln(e.stdout, c)
+				fmt.Fprintln(e.stdout, show(c))
 			}
 			return 0
 		}
@@ -110,7 +113,7 @@ func windows(e env, fail func(error) int) int {
 		if isExcluded[c] {
 			mark = "excluded"
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%s\n", c, count[c], mark)
+		fmt.Fprintf(tw, "%s\t%d\t%s\n", show(c), count[c], mark)
 	}
 	if err := tw.Flush(); err != nil {
 		return fail(err)
@@ -131,11 +134,21 @@ func report(w io.Writer, asked, changed []string, did, didNot string) {
 		}
 		seen[c] = true
 		if ch[c] {
-			fmt.Fprintf(w, "%s: %s\n", did, c)
+			fmt.Fprintf(w, "%s: %s\n", did, show(c))
 		} else {
-			fmt.Fprintf(w, "%s: %s\n", didNot, c)
+			fmt.Fprintf(w, "%s: %s\n", didNot, show(c))
 		}
 	}
+}
+
+// show returns an app name fit for a terminal: names apps set themselves
+// may hold escape sequences, so odd ones are Go-quoted.
+func show(class string) string {
+	if exclude.Valid(class) != nil || !utf8.ValidString(class) ||
+		strings.ContainsFunc(class, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return fmt.Sprintf("%q", class)
+	}
+	return class
 }
 
 func usageError(w io.Writer, msg string) int {

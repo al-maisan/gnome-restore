@@ -66,7 +66,8 @@ The restore phase ends when all slots are filled or after 2 min; tracking
 starts only then, so a half-restored state is never saved.
 
 gnome-terminal does not reopen its windows, so the daemon starts it with one
-`--window` per missing terminal window.
+`--window` per missing terminal window, at most 16: any app can claim the
+`org.gnome.Terminal` wm_class and get hundreds of windows saved.
 
 ## 5. Leaving apps out
 
@@ -89,3 +90,9 @@ refuse to rewrite such a file.
   bad caller cannot create thousands of workspaces.
 - Any process of the user on the session bus can call `List`/`Place`; that is
   the trust level of the session itself.
+- The daemon talks to the extension only while its bus name is owned by
+  gnome-shell's connection (the owner of `org.gnome.Shell`); while another
+  process holds the name it waits and warns once.
+- `wm_class` is set by the app (on Wayland, any valid UTF-8), so the commands
+  print names with unprintable characters (or that the exclude list would
+  refuse) Go-quoted (`%q`): no terminal escapes get through.
