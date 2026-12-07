@@ -49,7 +49,10 @@ type Daemon struct {
 	// Ending is closed when the session starts to end; from then on nothing
 	// is saved. nil means never.
 	Ending <-chan struct{}
-	Log    *slog.Logger
+	// Excluded returns the apps (wm_class) never saved or restored; it is
+	// asked again on every poll, so changes apply at once. nil: none.
+	Excluded func() map[string]bool
+	Log      *slog.Logger
 	// Start launches a command without waiting for it; nil uses exec.
 	Start func(name string, args ...string) error
 
@@ -85,8 +88,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.Log.Warn("cannot load saved layout, starting empty", "err", err)
 		st = state.State{}
 	}
-	if st.Session != d.Session && len(st.Windows) > 0 {
-		d.restore(ctx, st.Windows)
+	saved := d.keep(st.Windows)
+	if st.Session != d.Session && len(saved) > 0 {
+		d.restore(ctx, saved)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -209,7 +213,7 @@ func (d *Daemon) track(ctx context.Context, saved []window.Window) {
 		if cur, err := d.list(ctx); err != nil {
 			// extension off (screen locked, shell going down): skip, never save
 			d.Log.Debug("list failed", "err", err)
-		} else if snap, ok := t.Observe(d.Now(), cur.Windows); ok && !d.ending() {
+		} else if snap, ok := t.Observe(d.Now(), d.keep(cur.Windows)); ok && !d.ending() {
 			if err := d.Store.Save(state.State{Session: d.Session, Windows: snap}); err != nil {
 				d.Log.Error("save failed", "err", err)
 			} else {
@@ -218,6 +222,24 @@ func (d *Daemon) track(ctx context.Context, saved []window.Window) {
 		}
 		sleep(ctx, d.Poll)
 	}
+}
+
+// keep drops the windows of excluded apps.
+func (d *Daemon) keep(wins []window.Window) []window.Window {
+	if d.Excluded == nil {
+		return wins
+	}
+	ex := d.Excluded()
+	if len(ex) == 0 {
+		return wins
+	}
+	out := make([]window.Window, 0, len(wins))
+	for _, w := range wins {
+		if !ex[w.Class] {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 func (d *Daemon) list(ctx context.Context) (window.Snapshot, error) {

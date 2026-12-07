@@ -10,6 +10,10 @@ gnome\-restore \- put GNOME windows back where they were after login
 .RB [ \-state
 .IR file ]
 .br
+.B gnome\-restore
+.I command
+.RI [ app ...]
+.br
 .B gnome\-restore \-version
 .SH DESCRIPTION
 .B gnome\-restore
@@ -28,6 +32,34 @@ the session, so a logout cannot overwrite it.
 After the next login, new windows are matched to saved ones of the same app
 by title, otherwise by the order they were opened, for up to 2 minutes.
 Terminal windows (GNOME Terminal) are opened for it, in the home directory.
+.PP
+Apps on the exclude list are never saved or restored; the running daemon
+picks up changes to the list at once.
+An
+.I app
+is a window's WM_CLASS, as the
+.B windows
+command shows it.
+.SH COMMANDS
+.TP
+.B windows
+List the apps with open windows, how many each has, and which are
+excluded.
+Needs the extension.
+.TP
+.BI exclude " app ..."
+Put the apps on the exclude list: their windows are never saved or
+restored, saved ones are dropped at the next save, and excluded terminals
+are not opened.
+Without an
+.IR app ,
+print the list.
+.TP
+.BI include " app ..."
+Take the apps off the exclude list.
+.TP
+.B help
+Print a short help.
 .SH OPTIONS
 .TP
 .B \-debug
@@ -44,6 +76,13 @@ Print the version and exit.
 The saved layout (default
 .IR ~/.local/state/gnome\-restore/state.json ),
 mode 0600.
+.TP
+.I $XDG_CONFIG_HOME/gnome\-restore/exclude
+The exclude list (default
+.IR ~/.config/gnome\-restore/exclude ),
+one app per line; lines starting with
+.B #
+are comments.
 .SH EXAMPLES
 Enable the extension and the service, then log out and back in:
 .PP
@@ -51,6 +90,15 @@ Enable the extension and the service, then log out and back in:
 .nf
 gnome\-extensions enable gnome\-restore@al\-maisan.github.io
 systemctl \-\-user enable \-\-now gnome\-restore.service
+.fi
+.RE
+.PP
+Never touch Slack's windows:
+.PP
+.RS
+.nf
+gnome\-restore windows
+gnome\-restore exclude slack
 .fi
 .RE
 .PP

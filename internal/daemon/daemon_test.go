@@ -170,3 +170,57 @@ func TestRunSavesWhileSessionRuns(t *testing.T) {
 		t.Fatalf("not saved: %+v", st.st)
 	}
 }
+
+func TestRunNeitherRestoresNorSpawnsExcludedApps(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0), win("n2", "slack", "Slack", 2, 0)}}
+	st := &memStore{st: state.State{Session: "old", Windows: []window.Window{
+		win("o1", "brave", "Mail", 1, 3),
+		win("o2", "slack", "Slack", 2, 2),
+		win("o3", "org.gnome.Terminal", "a", 3, 1),
+	}}}
+	var started []string
+	d := testDaemon(sh, st, "new", &started)
+	d.Excluded = func() map[string]bool { return map[string]bool{"slack": true, "org.gnome.Terminal": true} }
+	runFor(d, 100*time.Millisecond)
+	if _, ok := sh.placed["n2"]; ok {
+		t.Fatal("excluded app restored")
+	}
+	if g, ok := sh.placed["n1"]; !ok || g.Workspace != 3 {
+		t.Fatalf("other app not restored: %v", sh.placed)
+	}
+	if len(started) != 0 {
+		t.Fatalf("excluded terminal started: %v", started)
+	}
+}
+
+func TestRunDoesNotSaveExcludedApps(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0), win("n2", "slack", "Slack", 2, 0)}}
+	st := &memStore{st: state.State{Session: "s"}}
+	var started []string
+	d := testDaemon(sh, st, "s", &started)
+	var mu sync.Mutex
+	excluded := map[string]bool{"slack": true}
+	d.Excluded = func() map[string]bool { mu.Lock(); defer mu.Unlock(); return excluded }
+	now := t0
+	d.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
+	runFor(d, 50*time.Millisecond)
+	st.mu.Lock()
+	got := st.st.Windows
+	st.mu.Unlock()
+	if len(got) != 1 || got[0].Class != "brave" {
+		t.Fatalf("saved %+v", got)
+	}
+
+	// the list changes while the daemon runs: the next save has the app
+	mu.Lock()
+	excluded = map[string]bool{}
+	mu.Unlock()
+	runFor(d, 50*time.Millisecond)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.st.Windows) != 2 {
+		t.Fatalf("change not applied: %+v", st.st.Windows)
+	}
+}
