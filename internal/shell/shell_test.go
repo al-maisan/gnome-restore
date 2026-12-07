@@ -3,11 +3,16 @@
 package shell
 
 import (
+	"bufio"
+	"context"
+	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/introspect"
 )
 
 func ownerChanged(old, new string) *dbus.Signal {
@@ -89,5 +94,185 @@ func TestExports(t *testing.T) {
 		if got != c.want || (err != nil) != c.err {
 			t.Errorf("%s: got %v, %v", c.name, got, err)
 		}
+	}
+}
+
+func TestShellExe(t *testing.T) {
+	for _, c := range []struct {
+		exe  string
+		want bool
+	}{
+		{"/usr/bin/gnome-shell", true},
+		{"/usr/bin/gnome-shell (deleted)", true},
+		{"/usr/bin/python3.14", false},
+		{"/tmp/gnome-shell/evil", false},
+		{"/usr/libexec/gnome-shell-calendar-server", false},
+		{"/usr/bin/gnome-shell (deleted) (deleted)", false},
+		{"", false},
+	} {
+		if got := shellExe(c.exe); got != c.want {
+			t.Errorf("shellExe(%q) = %v, want %v", c.exe, got, c.want)
+		}
+	}
+}
+
+func TestPinResolve(t *testing.T) {
+	ctx := context.Background()
+	trustOnly := func(ok string) func(context.Context, string) error {
+		return func(_ context.Context, name string) error {
+			if name != ok {
+				return errors.New("not gnome-shell")
+			}
+			return nil
+		}
+	}
+	type step struct {
+		owner    string
+		ownerErr error
+		name     string
+		replaced bool
+		err      bool
+	}
+	noOwner := errors.New("no owner")
+	for _, c := range []struct {
+		name  string
+		steps []step
+	}{
+		{"pins the first trusted owner", []step{{":1.5", nil, ":1.5", false, false}, {":1.5", nil, ":1.5", false, false}}},
+		{"keeps the pin when replaced, tells once", []step{
+			{":1.5", nil, ":1.5", false, false},
+			{":1.9", nil, ":1.5", true, false},
+			{":1.9", nil, ":1.5", false, false},
+			{":1.10", nil, ":1.5", false, false},
+		}},
+		{"keeps the pin when the name has no owner", []step{{":1.5", nil, ":1.5", false, false}, {"", noOwner, ":1.5", false, false}}},
+		{"untrusted owner is not pinned", []step{{":1.9", nil, "", false, true}, {":1.5", nil, ":1.5", false, false}}},
+		{"no owner yet", []step{{"", noOwner, "", false, true}, {":1.5", nil, ":1.5", false, false}}},
+	} {
+		p := pin{trusted: trustOnly(":1.5")}
+		for i, s := range c.steps {
+			name, replaced, err := p.resolve(ctx, s.owner, s.ownerErr)
+			if name != s.name || replaced != s.replaced || (err != nil) != s.err {
+				t.Errorf("%s, step %d: got %q, %v, %v", c.name, i, name, replaced, err)
+			}
+		}
+	}
+}
+
+// fakeExt is a process's object at the extension's path.
+type fakeExt string
+
+func (f fakeExt) List() (string, *dbus.Error) {
+	return `{"windows":[{"id":"1","wm_class":"` + string(f) + `"}]}`, nil
+}
+
+// privateBus starts a dbus-daemon of its own, so the user's session bus is
+// never touched, and returns its address.
+func privateBus(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("dbus-daemon")
+	if err != nil {
+		t.Skip("no dbus-daemon")
+	}
+	cmd := exec.Command(path, "--session", "--nofork", "--print-address=1", "--address=unix:dir="+t.TempDir())
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	addr, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(addr)
+}
+
+// fakeShell claims org.gnome.Shell with <flags> and exports the extension.
+func fakeShell(t *testing.T, addr, class string, flags dbus.RequestNameFlags) *dbus.Conn {
+	t.Helper()
+	conn, err := dbus.Connect(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.Export(fakeExt(class), objectPath, iface); err != nil {
+		t.Fatal(err)
+	}
+	node := &introspect.Node{Interfaces: []introspect.Interface{{Name: iface}}}
+	if err := conn.Export(introspect.NewIntrospectable(node), objectPath, "org.freedesktop.DBus.Introspectable"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := conn.RequestName(shellName, flags); err != nil || r != dbus.RequestNameReplyPrimaryOwner {
+		t.Fatalf("RequestName: %v %v", r, err)
+	}
+	return conn
+}
+
+func listClass(t *testing.T, c *Client) (string, error) {
+	t.Helper()
+	snap, err := c.List(context.Background())
+	if err != nil {
+		return "", err
+	}
+	if len(snap.Windows) != 1 {
+		t.Fatalf("windows: %+v", snap.Windows)
+	}
+	return snap.Windows[0].Class, nil
+}
+
+func TestClientKeepsGnomeShellWhenReplaced(t *testing.T) {
+	addr := privateBus(t)
+	ctx := context.Background()
+	real := fakeShell(t, addr, "REAL", dbus.NameFlagAllowReplacement) // as gnome-shell does
+
+	conn, err := dbus.Connect(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(conn)
+	defer c.Close()
+	c.pin.trusted = func(context.Context, string) error { return nil } // the fakes are not gnome-shell
+	var replaced []string
+	c.OnReplaced = func(pinned, owner string) { replaced = append(replaced, pinned+">"+owner) }
+
+	if ok, err := c.Ready(ctx); !ok || err != nil {
+		t.Fatalf("Ready: %v %v", ok, err)
+	}
+	if got, err := listClass(t, c); got != "REAL" || err != nil {
+		t.Fatalf("List: %q %v", got, err)
+	}
+
+	impostor := fakeShell(t, addr, "IMPOSTOR", dbus.NameFlagReplaceExisting)
+	if owner, _ := c.owner(ctx, shellName); owner != impostor.Names()[0] {
+		t.Fatalf("not replaced: owner %s", owner)
+	}
+	for range 2 {
+		if got, err := listClass(t, c); got != "REAL" || err != nil {
+			t.Fatalf("List after replace: %q %v", got, err)
+		}
+	}
+	if len(replaced) != 1 || replaced[0] != real.Names()[0]+">"+impostor.Names()[0] {
+		t.Fatalf("OnReplaced: %v", replaced)
+	}
+
+	// a fresh client (the CLI) checks the owner's binary: the impostor is
+	// this test, not gnome-shell
+	cliConn, err := dbus.Connect(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := newClient(cliConn)
+	defer cli.Close()
+	if _, err := listClass(t, cli); err == nil || !strings.Contains(err.Error(), "not gnome-shell") {
+		t.Fatalf("CLI trusted the impostor: %v", err)
+	}
+
+	// gnome-shell gone: calls fail rather than follow the new owner
+	real.Close()
+	if got, err := listClass(t, c); err == nil {
+		t.Fatalf("List after gnome-shell left: %q", got)
 	}
 }

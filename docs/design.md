@@ -92,9 +92,17 @@ refuse to rewrite such a file.
   the trust level of the session itself.
 - The daemon and the commands never call the extension's well-known bus
   name: any process of the user can take it, e.g. while the screen is locked
-  and the extension is off. They call the extension's object on the owner of
-  `org.gnome.Shell` (looked up on every call), and wait for the extension
-  until that connection exports its interface.
+  and the extension is off. They call the extension's object on gnome-shell's
+  own connection, and wait for the extension until that connection exports
+  its interface.
+- gnome-shell claims `org.gnome.Shell` with `ALLOW_REPLACEMENT` (checked in
+  51.1), so any process of the user can take that name too. The owner is
+  therefore trusted only if `/proc/PID/exe` of its process is `gnome-shell`
+  (also "`gnome-shell (deleted)`" after an upgrade), and its unique name is
+  then pinned for the client's life. A later new owner is warned about once
+  and ignored; unique names are never reused, so once gnome-shell is gone
+  calls just fail (a new gnome-shell means a new login, and systemd restarts
+  the daemon with it).
 - `wm_class` is set by the app (on Wayland, any valid UTF-8), so the commands
   print names with unprintable characters (or that the exclude list would
   refuse) Go-quoted (`%q`): no terminal escapes get through.
