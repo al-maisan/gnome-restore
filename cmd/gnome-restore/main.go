@@ -41,22 +41,40 @@ func versionString() string {
 	return fmt.Sprintf("gnome-restore %s (%s)", version, strings.Join(parts, ", "))
 }
 
+type options struct {
+	debug, version bool
+	state          string
+}
+
+// flags defines the command line; gnome-restore.1 documents every flag.
+func flags(o *options) *flag.FlagSet {
+	fs := flag.NewFlagSet("gnome-restore", flag.ExitOnError)
+	fs.BoolVar(&o.debug, "debug", false, "verbose logging")
+	fs.StringVar(&o.state, "state", "", "state file (default $XDG_STATE_HOME/gnome-restore/state.json)")
+	fs.BoolVar(&o.version, "version", false, "print version and exit")
+	return fs
+}
+
 func main() {
-	debug := flag.Bool("debug", false, "verbose logging")
-	statePath := flag.String("state", "", "state file (default $XDG_STATE_HOME/gnome-restore/state.json)")
-	showVersion := flag.Bool("version", false, "print version and exit")
-	flag.Parse()
-	if *showVersion {
+	var o options
+	fs := flags(&o)
+	_ = fs.Parse(os.Args[1:]) // ExitOnError
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "gnome-restore: unexpected argument %q\n", fs.Arg(0))
+		fs.Usage()
+		os.Exit(2)
+	}
+	if o.version {
 		fmt.Println(versionString())
 		return
 	}
 	level := slog.LevelInfo
-	if *debug {
+	if o.debug {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(log)
-	if err := run(log, *statePath); err != nil {
+	if err := run(log, o.state); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}

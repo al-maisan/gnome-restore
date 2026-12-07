@@ -21,5 +21,69 @@ jobs:
           go-version-file: .go-version
       - run: make lint
       - run: make test
+      - run: make test-ppa test-copr
       - run: make vuln
       - run: make build && ./bin/gnome-restore -version
+      # A tag-like version, as the .deb needs one.
+      - run: make dist VERSION=v0.0.0
+      - run: cd dist && sha256sum -c SHA256SUMS && tar -xzf gnome-restore_*_linux_amd64.tar.gz && ./gnome-restore_*_linux_amd64/gnome-restore -version
+      # Last, so the checks above still run: a newer Go patch release is out.
+      - if: github.event_name == 'schedule'
+        run: scripts/go-version-check.sh
+
+  # The binary packages as the PPA and COPR build them, from HEAD.
+  pkg:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:26.04
+            kind: deb
+            setup: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
+              dpkg-dev debhelper golang-any git curl ca-certificates python3
+          - image: fedora:45
+            kind: rpm
+            setup: dnf install -y rpm-build systemd-rpm-macros golang git curl cpio python3
+    container: ${{ matrix.image }}
+    steps:
+      - run: ${{ matrix.setup }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: go version && scripts/pkg-build_test.sh ${{ matrix.kind }}
+
+  # The extension and the daemon against a real, headless gnome-shell of
+  # each GNOME the packages target (test/e2e.sh).
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:26.04 # GNOME 50, the PPA
+            setup: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
+              gnome-shell gnome-text-editor gnome-calculator dbus dbus-daemon libglib2.0-bin python3 python3-gi
+              libgl1-mesa-dri make git ca-certificates
+          - image: fedora:44 # GNOME 50, COPR
+            setup: >-
+              dnf install -y gnome-shell gnome-text-editor gnome-calculator dbus-daemon glib2 python3-gobject
+              mesa-dri-drivers make git
+          - image: fedora:45 # GNOME 51, COPR
+            setup: >-
+              dnf install -y gnome-shell gnome-text-editor gnome-calculator dbus-daemon glib2 python3-gobject
+              mesa-dri-drivers make git
+    container: ${{ matrix.image }}
+    steps:
+      - run: ${{ matrix.setup }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - run: make build && make e2e
+      - if: failure()
+        run: cat /tmp/gnome-restore-e2e.log

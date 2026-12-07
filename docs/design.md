@@ -32,9 +32,10 @@ existing windows are saved at once; title-only changes at most once a minute
 
 The settle rule alone is not enough if logout takes longer than 20 s. So the
 daemon also listens for gnome-session's `SessionOver` signal and stops saving
-for good when it arrives. gnome-session 51 emits it when the end-session
-phase starts, before apps are stopped; it needs no reply, so a stuck daemon
-cannot delay a logout (unlike registering as a session client).
+for good when it arrives. gnome-session (checked in 51.0) emits it when the
+end-session phase starts, before apps are stopped; it needs no reply, so a
+stuck daemon cannot delay a logout (unlike registering as a session client).
+Only the owner of `org.gnome.SessionManager` is listened to.
 
 Cost: a window opened less than 20 s before logout is not remembered.
 

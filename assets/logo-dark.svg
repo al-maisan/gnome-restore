@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-labelledby="t">
+  <title id="t">gnome-restore: three cascaded windows inside a circular arrow</title>
+  <defs>
+    <linearGradient id="arrow" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#99c1f1"/><stop offset="1" stop-color="#3584e4"/></linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#62a0ea"/><stop offset="1" stop-color="#3584e4"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ebebed"/></linearGradient>
+  </defs>
+  <!-- restore arrow: clockwise from the upper right, open at the top -->
+  <path d="M164.3 46A84 84 0 1 1 114.6 17.3" fill="none" stroke="url(#arrow)" stroke-width="11" stroke-linecap="round"/>
+  <path d="M132 20.3L113.4 5.2L109.8 34.6Z" fill="#3584e4" stroke="#3584e4" stroke-width="3" stroke-linejoin="round"/>
+  <!-- the layout: three windows, back to front -->
+  <g stroke-width="2.5" stroke-linejoin="round">
+    <g transform="translate(42 56)">
+      <rect width="84" height="60" rx="7" fill="#5e5c64" stroke="#9a9996"/>
+      <path d="M7 0H77A7 7 0 0 1 84 7V14H0V7A7 7 0 0 1 7 0Z" fill="#77767b" stroke="#9a9996"/>
+    </g>
+    <g transform="translate(58 74)">
+      <rect width="84" height="60" rx="7" fill="url(#body)" stroke="#99c1f1"/>
+      <path d="M7 0H77A7 7 0 0 1 84 7V14H0V7A7 7 0 0 1 7 0Z" fill="#99c1f1" stroke="#99c1f1"/>
+    </g>
+    <g transform="translate(74 92)">
+      <rect width="84" height="60" rx="7" fill="url(#body)" stroke="#99c1f1"/>
+      <path d="M7 0H77A7 7 0 0 1 84 7V14H0V7A7 7 0 0 1 7 0Z" fill="url(#bar)" stroke="#99c1f1"/>
+      <circle cx="73" cy="7" r="2.6" fill="#ffffff"/>
+      <path d="M12 26H60M12 36H50M12 46H56" stroke="#c0bfbc" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

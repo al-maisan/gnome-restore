@@ -10,18 +10,68 @@ USERUNITDIR ?= $(PREFIX)/lib/systemd/user
 EXTDIR      ?= $(DATADIR)/gnome-shell/extensions
 UUID        := gnome-restore@al-maisan.github.io
 
-.PHONY: build test lint vuln install uninstall clean
+# Packages are built from the newest stable tag at or below HEAD.
+TAG        ?= $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' 2>/dev/null)
+RPM_DIR    := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/gnome-restore/rpmbuild
+
+.PHONY: build dist release ppa gen-spec srpm copr publish test test-ppa test-copr e2e lint vuln install uninstall clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/gnome-restore ./cmd/gnome-restore
 
+# Release archives, .deb packages + SHA256SUMS in dist/.
+dist:
+	VERSION='$(VERSION)' LDFLAGS='$(LDFLAGS)' scripts/dist.sh
+
+# Needs a signed tag at HEAD, pushed to origin; signs SHA256SUMS with gpg.
+release:
+	scripts/release.sh
+
+# Uploads TAG to the Ubuntu PPA for the Ubuntu releases that lack it; signs
+# with gpg. Rebuild an uploaded version with PPA_REV=<next revision>.
+ppa:
+	ppa/build-ppa.sh '$(TAG)' $(PPA_REV)
+
+# The RPM spec of TAG, from gnome-restore.spec.
+gen-spec:
+	install -d -m 700 $(RPM_DIR)/SPECS
+	scripts/gen-spec.sh '$(TAG)' $(RPM_DIR)/SPECS/gnome-restore.spec
+
+# The source RPM of TAG in $(RPM_DIR)/SRPMS.
+srpm:
+	scripts/srpm.sh '$(TAG)'
+
+# Builds TAG in Fedora COPR for the supported Fedoras and arches that lack it.
+# COPR_FORCE=1 rebuilds; COPR_CHROOTS="fedora-44-x86_64 ..." picks chroots.
+copr:
+	scripts/copr-build.sh '$(TAG)'
+
+publish: release ppa copr
+
 test:
 	go test -race ./...
+
+# Tests of the packaging scripts; no network.
+test-ppa:
+	ppa/build-ppa_test.sh
+	scripts/pkg-changelog_test.sh
+	scripts/deb_test.sh
+	scripts/go-version-check_test.sh
+
+test-copr:
+	scripts/copr-build_test.sh
+	scripts/pkg-changelog_test.sh
+
+# Against a real, headless gnome-shell on a private bus; needs make build
+# first. See test/e2e.sh for what it needs installed.
+e2e:
+	test/e2e.sh
 
 lint:
 	test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	go vet ./...
 	go tool staticcheck ./...
+	shellcheck $$(git ls-files '*.sh')
 
 vuln:
 	go tool govulncheck ./...
@@ -41,4 +91,4 @@ uninstall:
 	rm -rf $(DESTDIR)$(EXTDIR)/$(UUID)
 
 clean:
-	rm -rf bin
+	rm -rf bin dist
