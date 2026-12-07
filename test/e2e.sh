@@ -11,6 +11,11 @@ cd "$(dirname "$self")/.." || exit 1
 
 if [[ -z ${GR_E2E_INNER:-} ]]; then
 	[[ -x bin/gnome-restore ]] || { echo "e2e: run 'make build' first" >&2; exit 1; }
+	# Containers have no runtime dir; the bus services need it too.
+	if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
+		XDG_RUNTIME_DIR=$(mktemp -d)
+		export XDG_RUNTIME_DIR GR_E2E_RUNDIR=$XDG_RUNTIME_DIR
+	fi
 	# the private bus and the apps log a lot: keep it out of the results
 	log=${TMPDIR:-/tmp}/gnome-restore-e2e.log
 	echo "e2e: logs in $log"
@@ -23,10 +28,12 @@ tmp=$(mktemp -d)
 export HOME=$tmp/home XDG_DATA_HOME=$tmp/home/.local/share XDG_CONFIG_HOME=$tmp/home/.config \
 	XDG_STATE_HOME=$tmp/home/.local/state XDG_CACHE_HOME=$tmp/home/.cache GSETTINGS_BACKEND=memory
 unset DISPLAY WAYLAND_DISPLAY
-# containers have none; the Wayland socket lives there
-if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
-	export XDG_RUNTIME_DIR=$tmp/run
-	install -d -m 700 "$XDG_RUNTIME_DIR"
+# gnome-shell does not start without a system bus, which containers lack:
+# a throwaway one does (the system services it asks for are just missing).
+sysbus_pid=
+if [[ -z ${DBUS_SYSTEM_BUS_ADDRESS:-} && ! -S /run/dbus/system_bus_socket ]]; then
+	export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$tmp/system_bus
+	sysbus_pid=$(dbus-daemon --session --fork --print-pid --address="$DBUS_SYSTEM_BUS_ADDRESS")
 fi
 mkdir -p "$XDG_DATA_HOME/gnome-shell/extensions"
 cp -r "extension/$uuid" "$XDG_DATA_HOME/gnome-shell/extensions/"
@@ -40,7 +47,8 @@ fail=0
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
 	stop_all
-	rm -rf "$tmp"
+	if [[ -n $sysbus_pid ]]; then kill "$sysbus_pid" 2>/dev/null; fi
+	rm -rf "$tmp" "${GR_E2E_RUNDIR:-}"
 }
 trap cleanup EXIT
 
@@ -63,8 +71,24 @@ import json, sys
 ws = sorted(json.load(sys.stdin)["windows"], key=lambda w: w["seq"])
 print(" ".join(w["id"] for w in ws if sys.argv[1] in w["wm_class"]))' "$1"
 }
+# Prints "<workspace> <x>" of window <id>.
+where() {
+	snap | python3 -I -c '
+import json, sys
+for w in json.load(sys.stdin)["windows"]:
+    if w["id"] == sys.argv[1]:
+        print(w["workspace"], w["x"])' "$1"
+}
+# Moves window <id> to <workspace> and <x>, again until the app takes it:
+# a new window may ignore the first move, as the daemon knows.
 place() { # place <id> <workspace> <x>
-	gdbus call "${D[@]}" $M.Place "$1" "$(printf '{"workspace":%d,"monitor":0,"x":%d,"y":100,"width":600,"height":500,"maximized":false,"fullscreen":false,"above":false,"sticky":false}' "$2" "$3")" >/dev/null
+	local _
+	for _ in 1 2 3 4 5; do
+		gdbus call "${D[@]}" $M.Place "$1" "$(printf '{"workspace":%d,"monitor":0,"x":%d,"y":100,"width":600,"height":500,"maximized":false,"fullscreen":false,"above":false,"sticky":false}' "$2" "$3")" >/dev/null
+		sleep 0.5
+		[[ $(where "$1") == "$2 $3" ]] && return 0
+	done
+	return 1
 }
 run() { WAYLAND_DISPLAY=$display GDK_BACKEND=wayland "$@" >/dev/null 2>&1 & pids+=($!); }
 daemon() { "$src/bin/gnome-restore" -debug >>"$tmp/daemon.log" 2>&1 & pids+=($!); }
@@ -75,7 +99,8 @@ wait_for() { # wait_for <seconds> <command...>: until the command succeeds
 	return 1
 }
 # shellcheck disable=SC2329 # run by wait_for
-windows() { [[ $(snap | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)["windows"]))') == "$1" ]]; }
+# True if <n> windows are open and drawn (moves sent before that are lost).
+windows() { [[ $(snap | python3 -I -c 'import json, sys; print(sum(w["width"] > 50 and w["height"] > 50 for w in json.load(sys.stdin)["windows"]))') == "$1" ]]; }
 
 login() {
 	gnome-shell --headless --wayland --virtual-monitor 1920x1080 --wayland-display "$display" >>"$tmp/shell.log" 2>&1 &

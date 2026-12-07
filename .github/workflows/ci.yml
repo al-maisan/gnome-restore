@@ -42,7 +42,7 @@ jobs:
             kind: deb
             setup: >-
               apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
-              dpkg-dev debhelper golang-any git curl ca-certificates python3
+              build-essential dpkg-dev debhelper golang-any git curl ca-certificates python3
           - image: fedora:45
             kind: rpm
             setup: dnf install -y rpm-build systemd-rpm-macros golang git curl cpio python3

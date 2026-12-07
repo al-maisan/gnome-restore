@@ -100,9 +100,11 @@ func run(log *slog.Logger, path string) error {
 	if err != nil {
 		return err
 	}
+	// Without gnome-session the settle rule alone guards the layout.
 	ending, err := client.SessionOver(ctx)
 	if err != nil {
-		return err
+		log.Warn("cannot watch for the end of the session", "err", err)
+		ending = nil
 	}
 	log.Info("started", "version", versionString(), "state", path)
 	d := daemon.New(client, state.Store{Path: path}, session, log)
