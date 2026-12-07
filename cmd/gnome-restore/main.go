@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// gnome-restore saves where windows are on GNOME and puts them back after
+// the next login. It needs the gnome-restore@al-maisan.github.io extension.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/al-maisan/gnome-restore/internal/daemon"
+	"github.com/al-maisan/gnome-restore/internal/shell"
+	"github.com/al-maisan/gnome-restore/internal/state"
+)
+
+// set by make build
+var (
+	version   = "dev"
+	commit    = ""
+	buildTime = ""
+)
+
+// versionString is e.g. "gnome-restore v1.0.0 (a1b2c3d, built 2026-12-07T10:00:00Z, go1.26.11)".
+func versionString() string {
+	var parts []string
+	if commit != "" {
+		parts = append(parts, commit)
+	}
+	if buildTime != "" {
+		parts = append(parts, "built "+buildTime)
+	}
+	parts = append(parts, runtime.Version())
+	return fmt.Sprintf("gnome-restore %s (%s)", version, strings.Join(parts, ", "))
+}
+
+func main() {
+	debug := flag.Bool("debug", false, "verbose logging")
+	statePath := flag.String("state", "", "state file (default $XDG_STATE_HOME/gnome-restore/state.json)")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(versionString())
+		return
+	}
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(log)
+	if err := run(log, *statePath); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger, path string) error {
+	if path == "" {
+		var err error
+		if path, err = state.DefaultPath(); err != nil {
+			return err
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	client, err := shell.Connect()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	session, err := sessionID(ctx, client)
+	if err != nil {
+		return err
+	}
+	ending, err := client.SessionOver(ctx)
+	if err != nil {
+		return err
+	}
+	log.Info("started", "version", versionString(), "state", path)
+	d := daemon.New(client, state.Store{Path: path}, session, log)
+	d.Ending = ending
+	return d.Run(ctx)
+}
+
+// sessionID is boot id + gnome-shell PID: unique per login.
+func sessionID(ctx context.Context, c *shell.Client) (string, error) {
+	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pid, err := c.ShellPID(cctx)
+	if err != nil {
+		return "", fmt.Errorf("gnome-shell not on the session bus: %w", err)
+	}
+	return fmt.Sprintf("%s/%d", strings.TrimSpace(string(boot)), pid), nil
+}

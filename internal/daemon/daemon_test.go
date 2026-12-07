@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package daemon
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/al-maisan/gnome-restore/internal/state"
+	"github.com/al-maisan/gnome-restore/internal/window"
+)
+
+type fakeShell struct {
+	mu     sync.Mutex
+	wins   []window.Window
+	placed map[string]window.Geometry
+	listOK bool
+}
+
+func (f *fakeShell) Ready(context.Context) (bool, error) { return true, nil }
+
+func (f *fakeShell) List(context.Context) (window.Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.listOK {
+		return window.Snapshot{}, errors.New("extension off")
+	}
+	return window.Snapshot{Windows: slices.Clone(f.wins)}, nil
+}
+
+func (f *fakeShell) Place(_ context.Context, id string, g window.Geometry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.wins {
+		if f.wins[i].ID == id {
+			f.wins[i].Geometry = g
+			f.placed[id] = g
+			return nil
+		}
+	}
+	return errors.New("no such window")
+}
+
+type memStore struct {
+	mu    sync.Mutex
+	st    state.State
+	saves int
+}
+
+func (m *memStore) Load() (state.State, error) { m.mu.Lock(); defer m.mu.Unlock(); return m.st, nil }
+func (m *memStore) Save(s state.State) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.st = s
+	m.saves++
+	return nil
+}
+
+func testDaemon(sh Shell, st Store, session string, started *[]string) *Daemon {
+	d := New(sh, st, session, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.Poll, d.RestorePoll, d.RestoreTimeout = time.Millisecond, time.Millisecond, time.Second
+	d.Start = func(name string, args ...string) error {
+		*started = append(*started, append([]string{name}, args...)...)
+		return nil
+	}
+	return d
+}
+
+func runFor(d *Daemon, dur time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), dur)
+	defer cancel()
+	_ = d.Run(ctx)
+}
+
+func TestRunRestoresAndSpawnsTerminals(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "old", Windows: []window.Window{
+		win("o1", "brave", "Mail", 1, 3),
+		win("o2", "org.gnome.Terminal", "a", 2, 1),
+		win("o3", "org.gnome.Terminal", "b", 3, 2),
+	}}}
+	var started []string
+	d := testDaemon(sh, st, "new", &started)
+	d.RestoreTimeout = 20 * time.Millisecond // spawned terminals never show up here
+	runFor(d, 100*time.Millisecond)
+
+	if g, ok := sh.placed["n1"]; !ok || g.Workspace != 3 {
+		t.Fatalf("brave not restored: %v", sh.placed)
+	}
+	if !slices.Equal(started, []string{"gnome-terminal", "--window", "--window"}) {
+		t.Fatalf("started %v", started)
+	}
+	if st.st.Session != "new" {
+		t.Fatalf("session not marked: %q", st.st.Session)
+	}
+}
+
+func TestRunSkipsRestoreInSameSession(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "s", Windows: []window.Window{win("o1", "brave", "Mail", 1, 3)}}}
+	var started []string
+	runFor(testDaemon(sh, st, "s", &started), 50*time.Millisecond)
+	if len(sh.placed) != 0 || len(started) != 0 {
+		t.Fatalf("restored again: %v %v", sh.placed, started)
+	}
+}
+
+func TestRunNeverSavesWhenListFails(t *testing.T) {
+	sh := &fakeShell{placed: map[string]window.Geometry{}}
+	st := &memStore{st: state.State{Session: "s", Windows: []window.Window{win("o1", "brave", "Mail", 1, 3)}}}
+	var started []string
+	d := testDaemon(sh, st, "s", &started)
+	runFor(d, 50*time.Millisecond)
+	if st.saves != 0 || len(st.st.Windows) != 1 {
+		t.Fatalf("layout overwritten: %+v", st.st)
+	}
+}
+
+func TestRunStopsSavingWhenSessionEnds(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "s", Windows: []window.Window{win("o1", "brave", "Mail", 1, 3)}}}
+	var started []string
+	d := testDaemon(sh, st, "s", &started)
+	ending := make(chan struct{})
+	close(ending)
+	d.Ending = ending
+	now := t0
+	d.Now = func() time.Time { now = now.Add(time.Minute); return now } // every poll is past Settle
+	runFor(d, 50*time.Millisecond)
+	if st.saves != 0 {
+		t.Fatalf("saved after session end: %+v", st.st)
+	}
+}
+
+func TestRunDoesNotMarkRestoredWhenSessionEnds(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{}}
+	st := &memStore{st: state.State{Session: "old", Windows: []window.Window{win("o1", "brave", "Mail", 1, 3)}}}
+	var started []string
+	d := testDaemon(sh, st, "new", &started)
+	ending := make(chan struct{})
+	close(ending)
+	d.Ending = ending
+	runFor(d, 50*time.Millisecond)
+	if st.saves != 0 || st.st.Session != "old" {
+		t.Fatalf("state written after session end: %+v", st.st)
+	}
+}
+
+func TestRunSavesWhileSessionRuns(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "s"}}
+	var started []string
+	d := testDaemon(sh, st, "s", &started)
+	d.Ending = make(chan struct{})
+	var mu sync.Mutex
+	now := t0
+	d.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
+	runFor(d, 50*time.Millisecond)
+	if st.saves == 0 || len(st.st.Windows) != 1 {
+		t.Fatalf("not saved: %+v", st.st)
+	}
+}
