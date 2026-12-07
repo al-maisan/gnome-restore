@@ -29,11 +29,11 @@ unit (not enabled), and are updated with the system (`apt upgrade`,
 amd64, arm64. Download the `.deb` for your system from the
 [releases page](https://github.com/al-maisan/gnome-restore/releases)
 together with `SHA256SUMS` and `SHA256SUMS.asc` into one directory,
-[verify it](#verify-a-download), then install it (example: v0.1.0 on
+[verify it](#verify-a-download), then install it (example: v0.1.1 on
 amd64):
 
 ```sh
-sudo apt install ./gnome-restore_0.1.0-1_amd64.deb
+sudo apt install ./gnome-restore_0.1.1-1_amd64.deb
 ```
 
 It installs the same as the PPA package, but updates are by hand: install
@@ -43,10 +43,10 @@ the next release's `.deb` the same way.
 
 amd64, arm64. Download the archive and the checksum files as above,
 [verify it](#verify-a-download), then unpack it and install the binary,
-the extension and the unit (example: v0.1.0 on amd64):
+the extension and the unit (example: v0.1.1 on amd64):
 
 ```sh
-tar -xzf gnome-restore_0.1.0_linux_amd64.tar.gz && cd gnome-restore_0.1.0_linux_amd64 && sudo install -m 755 gnome-restore /usr/local/bin/ && sudo cp -r extension/gnome-restore@al-maisan.github.io /usr/share/gnome-shell/extensions/ && sudo install -m 644 gnome-restore.service /usr/lib/systemd/user/
+tar -xzf gnome-restore_0.1.1_linux_amd64.tar.gz && cd gnome-restore_0.1.1_linux_amd64 && sudo install -m 755 gnome-restore /usr/local/bin/ && sudo cp -r extension/gnome-restore@al-maisan.github.io /usr/share/gnome-shell/extensions/ && sudo install -m 644 gnome-restore.service /usr/lib/systemd/user/
 ```
 
 The archive also holds the man page (`gnome-restore.1`), the README and
@@ -104,7 +104,7 @@ In the directory with the download, `SHA256SUMS` and `SHA256SUMS.asc`:
    ```
 
    You should see your file's name followed by `OK`, e.g.
-   `gnome-restore_0.1.0-1_amd64.deb: OK`.
+   `gnome-restore_0.1.1-1_amd64.deb: OK`.
 
 For a script, this checks the same and fails unless the release key
 signed:
