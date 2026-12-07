@@ -38,9 +38,12 @@ Once: create the Launchpad PPA `al-maisan/gnome-restore`
 (`copr-cli create gnome-restore --chroot fedora-44-x86_64`; `make copr`
 enables the other chroots).
 
-1. On an up-to-date `main`, tag the release commit with a signed tag and
+1. Set the version of the download examples in the docs
+   (`docs/install.md`): `make doc-version V=1.2.3`, then merge that change.
+   `make release` refuses a stable tag whose docs show another version.
+2. On an up-to-date `main`, tag the release commit with a signed tag and
    push it: `git tag -s v1.2.3 -m v1.2.3 && git push origin v1.2.3`
-2. Run `make release` as `al-maisan` (`unset GITHUB_TOKEN` if it holds
+3. Run `make release` as `al-maisan` (`unset GITHUB_TOKEN` if it holds
    another account's token). It stops unless the tree is clean, HEAD is on
    `main` of `origin`, and the one `v*` tag at HEAD is signed by the
    release key (`RELEASE_KEY`) and is the same tag object on GitHub. Then
@@ -49,7 +52,7 @@ enables the other chroots).
    release, so it needs `dpkg-deb`: `sudo dnf install dpkg`), signs
    `SHA256SUMS` with the release key and creates the GitHub release with
    `gh`.
-3. Run `make ppa` to upload the tag to `ppa:al-maisan/gnome-restore` for
+4. Run `make ppa` to upload the tag to `ppa:al-maisan/gnome-restore` for
    Ubuntu 26.04 and 26.10. It builds the source package of the newest
    stable tag at or below HEAD (`TAG`) with the vendored modules, so
    Launchpad builds it offline, and signs it with the release key.
@@ -62,7 +65,7 @@ enables the other chroots).
    (`ppa/debian`, `scripts/deb-layout.sh`) comes from the checkout, so a
    fix also applies to older tags. It needs `go`, `curl`, `python3`,
    `debuild` and `dput`.
-4. Run `make copr` to build the tag in COPR `al-maisan/gnome-restore`. It
+5. Run `make copr` to build the tag in COPR `al-maisan/gnome-restore`. It
    builds for every Fedora that is released and still maintained, on
    x86_64 and aarch64, and enables new chroots in the project. Chroots
    that already have the version are skipped; `COPR_FORCE=1` rebuilds,

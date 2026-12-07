@@ -181,8 +181,14 @@ stop_all
 
 echo "# SessionOver"
 # A stand-in gnome-session owns the name and emits SessionOver on SIGUSR1.
+# It joins the bus after the daemon starts: the daemon must follow it.
 rm -rf "$XDG_STATE_HOME"
 login
+run gnome-calculator
+wait_for 20 windows 1
+: >"$tmp/daemon.log"
+daemon
+sleep 2
 python3 -I -W ignore -c '
 import signal
 from gi.repository import Gio, GLib
@@ -196,11 +202,6 @@ GLib.MainLoop().run()' &
 sm=$!
 pids+=("$sm")
 wait_for 10 gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner org.gnome.SessionManager
-run gnome-calculator
-wait_for 20 windows 1
-: >"$tmp/daemon.log"
-daemon
-sleep 2
 gdbus emit --session --object-path /org/gnome/SessionManager --signal org.gnome.SessionManager.SessionOver
 wait_for 40 saved || true
 check "SessionOver from another process is ignored" yes "$(saved && echo yes || echo no)"
@@ -209,6 +210,6 @@ kill -USR1 "$sm"
 wait_for 10 grep -q 'session ending' "$tmp/daemon.log" || true
 run gnome-calculator
 sleep 25
-check "SessionOver from gnome-session stops saving" "1 no" "$(grep -c 'session ending' "$tmp/daemon.log") $([[ -e $state ]] && echo yes || echo no)"
+check "SessionOver from gnome-session (joined later) stops saving" "1 no" "$(grep -c 'session ending' "$tmp/daemon.log") $([[ -e $state ]] && echo yes || echo no)"
 
 exit "$fail"

@@ -14,7 +14,7 @@ UUID        := gnome-restore@al-maisan.github.io
 TAG        ?= $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' 2>/dev/null)
 RPM_DIR    := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/gnome-restore/rpmbuild
 
-.PHONY: build dist release ppa gen-spec srpm copr publish test test-ppa test-copr e2e lint vuln install uninstall clean
+.PHONY: build dist doc-version release ppa gen-spec srpm copr publish test test-ppa test-copr e2e lint vuln install uninstall clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/gnome-restore ./cmd/gnome-restore
@@ -22,6 +22,11 @@ build:
 # Release archives, .deb packages + SHA256SUMS in dist/.
 dist:
 	VERSION='$(VERSION)' LDFLAGS='$(LDFLAGS)' scripts/dist.sh
+
+# Sets the version of the download examples in the docs: make doc-version
+# V=1.2.3, before tagging v1.2.3. 'make release' refuses stale ones.
+doc-version:
+	scripts/doc-version.sh set '$(V)'
 
 # Needs a signed tag at HEAD, pushed to origin; signs SHA256SUMS with gpg.
 release:
@@ -56,6 +61,7 @@ test-ppa:
 	ppa/build-ppa_test.sh
 	scripts/pkg-changelog_test.sh
 	scripts/deb_test.sh
+	scripts/doc-version_test.sh
 	scripts/go-version-check_test.sh
 
 test-copr:
