@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode"
 )
 
@@ -35,6 +34,8 @@ func DefaultPath() (string, error) {
 }
 
 // Valid checks a wm_class given on the command line or found in the file.
+// Inner spaces are fine ("Tor Browser"); outer ones would not survive the
+// trimming of file lines.
 func Valid(class string) error {
 	switch {
 	case class == "":
@@ -43,10 +44,12 @@ func Valid(class string) error {
 		return fmt.Errorf("app name longer than %d bytes", maxClass)
 	case strings.HasPrefix(class, "#"):
 		return fmt.Errorf("app name %q starts with '#'", class)
+	case strings.TrimSpace(class) != class:
+		return fmt.Errorf("app name %q starts or ends with a space", class)
 	}
 	for _, r := range class {
-		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
-			return fmt.Errorf("app name %q has a space or control character", class)
+		if unicode.IsControl(r) || r != ' ' && unicode.IsSpace(r) {
+			return fmt.Errorf("app name %q has a control character", class)
 		}
 	}
 	return nil
@@ -153,8 +156,14 @@ func readLines(path string) ([]string, error) {
 	return strings.Split(s, "\n"), nil
 }
 
-// write replaces the file atomically.
+// write replaces the file atomically. A symlinked list (dotfiles) stays a
+// symlink: its target is replaced.
 func write(path string, lines []string) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -176,6 +185,10 @@ func write(path string, lines []string) error {
 		tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -189,9 +202,7 @@ type Watcher struct {
 	// stays in use meanwhile.
 	OnError func(error)
 
-	mod     time.Time
-	size    int64
-	exists  bool
+	seen    fs.FileInfo // nil: no file
 	classes map[string]bool
 	loaded  bool
 }
@@ -199,8 +210,10 @@ type Watcher struct {
 // Excluded returns the current list.
 func (w *Watcher) Excluded() map[string]bool {
 	fi, err := os.Stat(w.Path)
-	exists := err == nil
-	if w.loaded && exists == w.exists && (!exists || fi.ModTime().Equal(w.mod) && fi.Size() == w.size) {
+	if err != nil {
+		fi = nil
+	}
+	if w.loaded && unchanged(w.seen, fi) {
 		return w.classes
 	}
 	classes, err := Load(w.Path)
@@ -218,9 +231,15 @@ func (w *Watcher) Excluded() map[string]bool {
 			w.classes[c] = true
 		}
 	}
-	w.loaded, w.exists = true, exists
-	if exists {
-		w.mod, w.size = fi.ModTime(), fi.Size()
-	}
+	w.loaded, w.seen = true, fi
 	return w.classes
+}
+
+// unchanged reports whether a and b (nil: no file) are the same version of
+// the file: same file (an edit by rename makes a new one), mtime and size.
+func unchanged(a, b fs.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
 }

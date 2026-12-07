@@ -58,7 +58,8 @@ func TestCommandErrors(t *testing.T) {
 		code int
 		msg  string
 	}{
-		{[]string{"exclude", "bad name"}, 1, "space or control character"},
+		{[]string{"exclude", "bad\tname"}, 1, "control character"},
+		{[]string{"exclude", " padded"}, 1, "starts or ends with a space"},
 		{[]string{"include"}, 2, "needs at least one app"},
 		{[]string{"windows", "x"}, 2, "takes no arguments"},
 		{[]string{"bogus"}, 2, `unknown command "bogus"`},
