@@ -90,7 +90,7 @@ func TestWindows(t *testing.T) {
 		t.Fatalf("got %+v\nwant\n%s", r, want)
 	}
 	r = runCmd(t, p, nil, errors.New("no such name"), "windows")
-	if r.code != 1 || !strings.Contains(r.stderr, "extension enabled?") {
+	if r.code != 1 || !strings.Contains(r.stderr, "log out and back in once") {
 		t.Fatalf("no extension: %+v", r)
 	}
 }
