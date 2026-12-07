@@ -102,10 +102,13 @@ wait_for() { # wait_for <seconds> <command...>: until the command succeeds
 # True if <n> windows are open and drawn (moves sent before that are lost).
 windows() { [[ $(snap | python3 -I -c 'import json, sys; print(sum(w["width"] > 50 and w["height"] > 50 for w in json.load(sys.stdin)["windows"]))') == "$1" ]]; }
 
-login() {
+start_shell() {
 	gnome-shell --headless --wayland --virtual-monitor 1920x1080 --wayland-display "$display" >>"$tmp/shell.log" 2>&1 &
 	shell_pid=$!
 	wait_for 30 gdbus introspect --session --dest org.gnome.Shell --object-path /org/gnome/Shell || { echo "FAIL - gnome-shell did not start"; tail -20 "$tmp/shell.log"; exit 1; }
+}
+login() {
+	start_shell
 	gnome-extensions enable "$uuid"
 	wait_for 10 snap || { echo "FAIL - extension not on the bus"; tail -20 "$tmp/shell.log"; exit 1; }
 }
@@ -132,7 +135,60 @@ id=$(ids TextEditor)
 place "$id" 1 200
 check "Place moves the window" "TextEditor 1 200" "$(layout)"
 check "Place rejects bad input" yes "$(gdbus call "${D[@]}" $M.Place "$id" '{"workspace":999}' >/dev/null 2>&1 && echo no || echo yes)"
-check "Place rejects unknown windows" yes "$(gdbus call "${D[@]}" $M.Place nope "$(printf '{"workspace":0,"monitor":0,"x":1,"y":1,"width":10,"height":10,"maximized":false,"fullscreen":false,"above":false,"sticky":false}')" >/dev/null 2>&1 && echo no || echo yes)"
+geo='{"workspace":0,"monitor":0,"x":1,"y":1,"width":10,"height":10,"maximized":false,"fullscreen":false,"above":false,"sticky":false}'
+rejected() { gdbus call "${D[@]}" $M.Place "$@" >/dev/null 2>&1 && echo no || echo yes; }
+check "Place rejects unknown windows" yes "$(rejected 999999 "$geo")"
+check "Place rejects bad ids" yes "$(rejected "$id " "$geo")"
+check "Place rejects geometry over 4096 bytes" yes "$(rejected "$id" "$geo$(printf '%5000s' '')")"
+# A stand-in Flatpak app: /.flatpak-info in its root, as Flatpak gives the app
+# and its D-Bus proxy. Needs bwrap and user namespaces (not in CI containers).
+sandboxed() { # sandboxed <info file> <command...>
+	local info=$1 bus=${DBUS_SESSION_BUS_ADDRESS#unix:path=}
+	shift
+	bus=${bus%%,*}
+	bwrap --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
+		--proc /proc --dev /dev --bind "$bus" "$bus" ${info:+--ro-bind "$info" /.flatpak-info} -- "$@"
+}
+printf '[Application]\nname=org.example.App\n' >"$tmp/flatpak-info"
+if command -v bwrap >/dev/null && sandboxed "" gdbus call "${D[@]}" $M.List >/dev/null 2>&1; then
+	refused() { [[ $(sandboxed "$tmp/flatpak-info" gdbus call "${D[@]}" "$@" 2>&1) == *AccessDenied* ]] && echo yes || echo no; }
+	check "List refuses Flatpak callers" yes "$(refused $M.List)"
+	check "Place refuses Flatpak callers" yes "$(refused $M.Place "$id" "$geo")"
+else
+	echo "skip - Flatpak callers: bwrap missing or not usable"
+fi
+stop_all
+
+echo "# fixed workspaces"
+# keyfile settings, so gnome-shell starts with fixed workspaces and the test
+# sees what mutter writes back
+mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
+printf '[org/gnome/mutter]\ndynamic-workspaces=false\n[org/gnome/desktop/wm/preferences]\nnum-workspaces=2\n' \
+	>"$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
+GSETTINGS_BACKEND=keyfile login
+run gnome-text-editor
+wait_for 20 windows 1
+id=$(ids TextEditor)
+check "List reports fixed workspaces" False "$(snap | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["dynamic_workspaces"])')"
+place "$id" 1 200 # wait until the window takes moves
+gdbus call "${D[@]}" $M.Place "$id" "${geo/\"workspace\":0/\"workspace\":3}" >/dev/null
+sleep 1
+check "a workspace past the last one goes to the last" "1" "$(where "$id" | cut -d' ' -f1)"
+check "num-workspaces unchanged" "num-workspaces=2" "$(grep num-workspaces "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile")"
+stop_all
+rm -rf "$XDG_CONFIG_HOME/glib-2.0"
+
+echo "# bus name taken"
+start_shell
+python3 -I -W ignore -c '
+from gi.repository import Gio, GLib
+Gio.bus_own_name_on_connection(Gio.bus_get_sync(Gio.BusType.SESSION), "io.github.almaisan.GnomeRestore", Gio.BusNameOwnerFlags.NONE, None, None)
+GLib.MainLoop().run()' &
+pids+=($!)
+wait_for 10 gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetNameOwner $M
+gnome-extensions enable "$uuid"
+wait_for 10 grep -q 'owned by another process' "$tmp/shell.log" || true
+check "a taken bus name is logged" 1 "$(grep -c 'owned by another process' "$tmp/shell.log")"
 stop_all
 
 echo "# save, log in again, restore (windows out of order)"

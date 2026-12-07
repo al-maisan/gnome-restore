@@ -67,8 +67,11 @@ comments; you can also edit it by hand.
   does not start, windows above it move down to close the gap (GNOME does not
   keep empty workspaces in between).
 - A window opened less than 20 s before logout is not remembered.
-- Any process of your user on the session bus can call `List` (window titles)
-  and `Place`. That is the same trust level as the rest of your session.
+- With fixed workspaces, windows from a workspace you no longer have go to the
+  last one (gnome-restore does not add workspaces).
+- Any process of your user on the session bus, except Flatpak apps, can call
+  `List` (window titles) and `Place`. That is the same trust level as the rest
+  of your session.
 
 Design notes: [docs/design.md](docs/design.md).
 
