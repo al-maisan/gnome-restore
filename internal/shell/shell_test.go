@@ -123,23 +123,28 @@ func TestShellExe(t *testing.T) {
 }
 
 func TestSameExe(t *testing.T) {
-	file := func(dev, ino uint64, nlink uint64, uid, perm uint32) *syscall.Stat_t {
-		return &syscall.Stat_t{Dev: dev, Ino: ino, Nlink: nlink, Uid: uid, Mode: syscall.S_IFREG | perm}
+	// Nlink is uint64 on amd64 but uint32 on arm64: set it from constants only.
+	file := func(dev, ino uint64, linked bool, uid, perm uint32) *syscall.Stat_t {
+		st := &syscall.Stat_t{Dev: dev, Ino: ino, Uid: uid, Mode: syscall.S_IFREG | perm}
+		if linked {
+			st.Nlink = 1
+		}
+		return st
 	}
-	cur := file(1, 100, 1, 0, 0o755)
+	cur := file(1, 100, true, 0, 0o755)
 	for _, c := range []struct {
 		name    string
 		run     *syscall.Stat_t
 		deleted bool
 		ok      bool
 	}{
-		{"same inode", file(1, 100, 1, 0, 0o755), false, true},
-		{"different inode", file(1, 200, 1, 0, 0o755), false, false},
-		{"different dev", file(2, 100, 1, 0, 0o755), false, false},
-		{"deleted, unlinked, root, 0755", file(1, 300, 0, 0, 0o755), true, true},
-		{"deleted, still linked", file(1, 300, 1, 0, 0o755), true, false},
-		{"deleted, user-owned", file(1, 300, 0, 1000, 0o755), true, false},
-		{"deleted, group-writable", file(1, 300, 0, 0, 0o775), true, false},
+		{"same inode", file(1, 100, true, 0, 0o755), false, true},
+		{"different inode", file(1, 200, true, 0, 0o755), false, false},
+		{"different dev", file(2, 100, true, 0, 0o755), false, false},
+		{"deleted, unlinked, root, 0755", file(1, 300, false, 0, 0o755), true, true},
+		{"deleted, still linked", file(1, 300, true, 0, 0o755), true, false},
+		{"deleted, user-owned", file(1, 300, false, 1000, 0o755), true, false},
+		{"deleted, group-writable", file(1, 300, false, 0, 0o775), true, false},
 		{"deleted, not a regular file", &syscall.Stat_t{Mode: syscall.S_IFDIR | 0o755}, true, false},
 	} {
 		if err := sameExe(c.run, cur, c.deleted); (err == nil) != c.ok {
