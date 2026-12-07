@@ -57,7 +57,7 @@ if [[ $kind == deb ]]; then
 	check "same files as the release .deb" "$(files "dist/gnome-restore_0.0.1-1_$arch.deb")" "$(files "$deb")"
 else
 	mkdir -p "$tmp/rpm/SOURCES" "$tmp/rpm/SPECS"
-	scripts/gen-spec.sh v0.0.1 "$tmp/rpm/SPECS/gnome-restore.spec" 2>/dev/null || exit 1
+	scripts/gen-spec.sh v0.0.1 "$tmp/rpm/SPECS/gnome-restore.spec" || exit 1
 	scripts/src-tarball.sh v0.0.1 "$tmp/rpm/SOURCES/gnome-restore-0.0.1.tar.gz" >/dev/null || exit 1
 	rpmbuild -bb --define "_topdir $tmp/rpm" "$tmp/rpm/SPECS/gnome-restore.spec" >"$tmp/build.log" 2>&1 || { tail -40 "$tmp/build.log"; exit 1; }
 	rpm=$(find "$tmp/rpm/RPMS" -name 'gnome-restore-0.0.1-*.rpm' ! -name '*debug*' | head -1)

@@ -54,6 +54,9 @@ jobs:
           fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: go version && scripts/pkg-build_test.sh ${{ matrix.kind }}
+        env:
+          # the release list, without the shared anonymous rate limit
+          GH_TOKEN: ${{ github.token }}
 
   # The extension and the daemon against a real, headless gnome-shell of
   # each GNOME the packages target (test/e2e.sh).

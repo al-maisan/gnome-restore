@@ -94,10 +94,14 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 format=$1 tag=$2
 [[ $tag =~ $stable ]] || die "tag '$tag' is not vMAJOR.MINOR.PATCH"
 git rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null || die "tag '$tag' not found"
-# Public data: the API needs no login (60 calls an hour per address).
+# Public data: the API needs no login (60 calls an hour per address). CI
+# shares addresses, so a token in GH_TOKEN is used if set; curl reads the
+# header from stdin, so it stays out of the process list.
+auth=()
+if [[ -n ${GH_TOKEN:-} ]]; then auth=(-H @-); fi
 released=
 for page in {1..10}; do
-	json=$(curl -fsS -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/releases?per_page=100&page=$page") ||
+	json=$(printf 'Authorization: Bearer %s\n' "${GH_TOKEN:-}" | curl -fsS --max-time 30 "${auth[@]}" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/releases?per_page=100&page=$page") ||
 		die "cannot list the GitHub releases of $repo"
 	page_tags=$(release_tags <<<"$json") || die "unexpected answer listing the GitHub releases of $repo"
 	[[ -n $page_tags ]] || break
