@@ -119,10 +119,20 @@ refuse to rewrite such a file.
   "`gnome-shell (deleted)`": the file now at that path is checked as above,
   and the running inode must be an unlinked regular file owned by root and
   not writable by group or others. A gnome-shell built and run from the
-  user's home is not trusted (accepted cost). The trusted owner's unique name is then pinned for the client's
-  life. A later new owner is warned about once and ignored; unique names
-  are never reused, so once gnome-shell is gone calls just fail (a new
-  gnome-shell means a new login, and systemd restarts the daemon with it).
+  user's home is not trusted (accepted cost). The trusted owner's unique
+  name is then pinned for the client's life. A later new owner is warned
+  about once and ignored; unique names are never reused, so once
+  gnome-shell is gone calls just fail (a new gnome-shell means a new login,
+  and systemd restarts the daemon with it).
+- Limit: processes running as the user are trusted beyond the checks
+  above. With the default `kernel.yama.ptrace_scope` of 0 they can ptrace
+  gnome-shell itself, and a local install (`~/.local`) leaves the binary,
+  the unit and the extension writable by the user. The checks keep
+  sandboxed apps out and stop a same-user process from simply posing as
+  the extension or gnome-shell; they do not make a hostile same-user
+  process harmless. One corner is left open on purpose: an impostor whose
+  interpreter is unlinked by a gnome-shell upgrade while it runs passes the
+  "(deleted)" rule.
 - `wm_class` is set by the app (on Wayland, any valid UTF-8), so the commands
   print names with unprintable characters (or that the exclude list would
   refuse) Go-quoted (`%q`): no terminal escapes get through.

@@ -88,7 +88,7 @@ func windows(e env, fail func(error) int) int {
 	defer cancel()
 	snap, err := e.list(ctx)
 	if err != nil {
-		return fail(fmt.Errorf("cannot list windows; is the gnome-restore@al-maisan.github.io extension enabled? (%w)", err))
+		return fail(fmt.Errorf("cannot list windows (%w); is the extension on? After installing, log out and back in once, then run: gnome-extensions enable gnome-restore@al-maisan.github.io", err))
 	}
 	count := map[string]int{}
 	for _, w := range snap.Windows {
