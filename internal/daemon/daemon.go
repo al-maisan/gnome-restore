@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/al-maisan/gnome-restore/internal/shell"
 	"github.com/al-maisan/gnome-restore/internal/state"
 	"github.com/al-maisan/gnome-restore/internal/window"
 )
@@ -116,7 +115,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 }
 
 func (d *Daemon) waitReady(ctx context.Context) error {
-	logged, warned := false, false
+	logged := false
 	for {
 		cctx, cancel := context.WithTimeout(ctx, d.CallTimeout)
 		ok, err := d.Shell.Ready(cctx)
@@ -124,13 +123,7 @@ func (d *Daemon) waitReady(ctx context.Context) error {
 		if ok {
 			return nil
 		}
-		switch {
-		case errors.Is(err, shell.ErrNotShell):
-			if !warned {
-				d.Log.Warn("another process holds the extension's bus name, waiting", "err", err)
-				warned = true
-			}
-		case !logged:
+		if !logged {
 			d.Log.Info("waiting for the gnome-restore extension", "err", err)
 			logged = true
 		}

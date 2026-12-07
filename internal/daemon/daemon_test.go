@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/al-maisan/gnome-restore/internal/shell"
 	"github.com/al-maisan/gnome-restore/internal/state"
 	"github.com/al-maisan/gnome-restore/internal/window"
 )
@@ -226,37 +225,6 @@ func TestRunDoesNotSaveExcludedApps(t *testing.T) {
 	defer st.mu.Unlock()
 	if len(st.st.Windows) != 2 {
 		t.Fatalf("change not applied: %+v", st.st.Windows)
-	}
-}
-
-// squatShell is not ready while another process holds the bus name.
-type squatShell struct {
-	*fakeShell
-	mu     sync.Mutex
-	squats int
-}
-
-func (s *squatShell) Ready(context.Context) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.squats > 0 {
-		s.squats--
-		return false, fmt.Errorf("%w (test)", shell.ErrNotShell)
-	}
-	return true, nil
-}
-
-func TestWaitReadyWarnsOnceWhileNameIsSquatted(t *testing.T) {
-	sh := &squatShell{fakeShell: &fakeShell{placed: map[string]window.Geometry{}}, squats: 5}
-	var started []string
-	d := testDaemon(sh, &memStore{}, "s", &started)
-	var logs bytes.Buffer
-	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
-	if err := d.waitReady(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(logs.String(), "level=WARN"); n != 1 || sh.squats != 0 {
-		t.Fatalf("%d warnings, %d squats left:\n%s", n, sh.squats, logs.String())
 	}
 }
 

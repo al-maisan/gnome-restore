@@ -90,9 +90,11 @@ refuse to rewrite such a file.
   bad caller cannot create thousands of workspaces.
 - Any process of the user on the session bus can call `List`/`Place`; that is
   the trust level of the session itself.
-- The daemon talks to the extension only while its bus name is owned by
-  gnome-shell's connection (the owner of `org.gnome.Shell`); while another
-  process holds the name it waits and warns once.
+- The daemon and the commands never call the extension's well-known bus
+  name: any process of the user can take it, e.g. while the screen is locked
+  and the extension is off. They call the extension's object on the owner of
+  `org.gnome.Shell` (looked up on every call), and wait for the extension
+  until that connection exports its interface.
 - `wm_class` is set by the app (on Wayland, any valid UTF-8), so the commands
   print names with unprintable characters (or that the exclude list would
   refuse) Go-quoted (`%q`): no terminal escapes get through.

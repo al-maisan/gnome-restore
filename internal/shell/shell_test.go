@@ -3,7 +3,7 @@
 package shell
 
 import (
-	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,20 +72,22 @@ func TestWatchSessionOverEndsWhenClosed(t *testing.T) {
 	watchSessionOver(":1.5", ch) // must return
 }
 
-func TestSameOwner(t *testing.T) {
+func TestExports(t *testing.T) {
 	for _, c := range []struct {
-		ext, sh string
-		ok      bool
+		name, data string
+		want, err  bool
 	}{
-		{":1.5", ":1.5", true},
-		{":1.9", ":1.5", false}, // squatter
-		{"", "", false},
-		{"", ":1.5", false},
-		{":1.5", "", false},
+		{"exported", `<node><interface name="org.freedesktop.DBus.Properties"/><interface name="io.github.almaisan.GnomeRestore"><method name="List"/></interface></node>`, true, false},
+		{"with doctype", `<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node><interface name="io.github.almaisan.GnomeRestore"/></node>`, true, false},
+		{"not exported", `<node><interface name="org.freedesktop.DBus.Peer"/></node>`, false, false},
+		{"only a child node", `<node><node name="io"/></node>`, false, false},
+		{"garbage", `<node`, false, true},
+		{"too large", "<node>" + strings.Repeat(" ", maxReply) + "</node>", false, true},
 	} {
-		err := sameOwner(c.ext, c.sh)
-		if (err == nil) != c.ok || err != nil && !errors.Is(err, ErrNotShell) {
-			t.Errorf("sameOwner(%q, %q) = %v", c.ext, c.sh, err)
+		got, err := exports(c.data)
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("%s: got %v, %v", c.name, got, err)
 		}
 	}
 }

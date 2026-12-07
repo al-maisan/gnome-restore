@@ -6,18 +6,18 @@ package shell
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"encoding/xml"
 	"fmt"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/introspect"
 
 	"github.com/al-maisan/gnome-restore/internal/window"
 )
 
 const (
-	busName    = "io.github.almaisan.GnomeRestore"
 	objectPath = "/io/github/almaisan/GnomeRestore"
-	iface      = busName
+	iface      = "io.github.almaisan.GnomeRestore"
 	shellName  = "org.gnome.Shell"
 	smPath     = "/org/gnome/SessionManager"
 	busDaemon  = "org.freedesktop.DBus"
@@ -30,7 +30,6 @@ const (
 // Client is a session bus connection to the extension.
 type Client struct {
 	conn *dbus.Conn
-	obj  dbus.BusObject
 }
 
 // Connect opens a private session bus connection.
@@ -39,46 +38,60 @@ func Connect() (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("session bus: %w", err)
 	}
-	return &Client{conn: conn, obj: conn.Object(busName, objectPath)}, nil
+	return &Client{conn: conn}, nil
 }
 
 // Close closes the connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
-// ErrNotShell means another process than gnome-shell owns the extension's
-// bus name; it is not talked to.
-var ErrNotShell = errors.New(busName + " is not owned by gnome-shell")
-
-// Ready reports whether the extension is enabled and on the bus, owned by
-// gnome-shell's connection.
+// Ready reports whether the extension's object is exported on gnome-shell's
+// connection.
 func (c *Client) Ready(ctx context.Context) (bool, error) {
-	ext, err := c.owner(ctx, busName)
+	obj, err := c.extension(ctx)
 	if err != nil {
 		return false, err
 	}
-	sh, err := c.owner(ctx, shellName)
+	var data string
+	if err := obj.CallWithContext(ctx, "org.freedesktop.DBus.Introspectable.Introspect", 0).Store(&data); err != nil {
+		return false, err
+	}
+	return exports(data)
+}
+
+// exports reports whether introspection <data> lists the extension's
+// interface.
+func exports(data string) (bool, error) {
+	if len(data) > maxReply {
+		return false, fmt.Errorf("introspect reply too large (%d bytes)", len(data))
+	}
+	var n introspect.Node
+	if err := xml.Unmarshal([]byte(data), &n); err != nil {
+		return false, fmt.Errorf("introspect reply: %w", err)
+	}
+	for _, i := range n.Interfaces {
+		if i.Name == iface {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// extension returns the extension's object on gnome-shell's own connection,
+// found anew on every call. The extension's well-known name is never used:
+// any process of the user can take it, e.g. while the screen is locked and
+// the extension is off.
+func (c *Client) extension(ctx context.Context) (dbus.BusObject, error) {
+	owner, err := c.owner(ctx, shellName)
 	if err != nil {
-		return false, err
+		return nil, fmt.Errorf("gnome-shell not on the session bus: %w", err)
 	}
-	if err := sameOwner(ext, sh); err != nil {
-		return false, err
-	}
-	return true, nil
+	return c.conn.Object(owner, objectPath), nil
 }
 
 func (c *Client) owner(ctx context.Context, name string) (string, error) {
 	var o string
 	err := c.conn.BusObject().CallWithContext(ctx, busDaemon+".GetNameOwner", 0, name).Store(&o)
 	return o, err
-}
-
-// sameOwner checks that the extension's name owner <ext> is gnome-shell's
-// <sh>.
-func sameOwner(ext, sh string) error {
-	if ext == "" || ext != sh {
-		return fmt.Errorf("%w (owner %q, gnome-shell %q)", ErrNotShell, ext, sh)
-	}
-	return nil
 }
 
 // ShellPID returns gnome-shell's PID; it changes with every login.
@@ -149,8 +162,12 @@ func watchSessionOver(owner string, sigs <-chan *dbus.Signal) {
 
 // List returns all normal windows and the workspace mode.
 func (c *Client) List(ctx context.Context) (window.Snapshot, error) {
+	obj, err := c.extension(ctx)
+	if err != nil {
+		return window.Snapshot{}, err
+	}
 	var reply string
-	if err := c.obj.CallWithContext(ctx, iface+".List", 0).Store(&reply); err != nil {
+	if err := obj.CallWithContext(ctx, iface+".List", 0).Store(&reply); err != nil {
 		return window.Snapshot{}, err
 	}
 	if len(reply) > maxReply {
@@ -172,5 +189,9 @@ func (c *Client) Place(ctx context.Context, id string, g window.Geometry) error 
 	if err != nil {
 		return err
 	}
-	return c.obj.CallWithContext(ctx, iface+".Place", 0, id, string(data)).Err
+	obj, err := c.extension(ctx)
+	if err != nil {
+		return err
+	}
+	return obj.CallWithContext(ctx, iface+".Place", 0, id, string(data)).Err
 }
