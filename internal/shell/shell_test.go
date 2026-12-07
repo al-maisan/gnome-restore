@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -103,21 +104,87 @@ func TestExports(t *testing.T) {
 
 func TestShellExe(t *testing.T) {
 	for _, c := range []struct {
-		exe, path string
-		ok        bool
+		exe, path   string
+		deleted, ok bool
 	}{
-		{"/usr/bin/gnome-shell", "/usr/bin/gnome-shell", true},
-		{"/usr/bin/gnome-shell (deleted)", "/usr/bin/gnome-shell", true},
-		{"/usr/bin/python3.14", "", false},
-		{"/tmp/gnome-shell/evil", "", false},
-		{"/usr/libexec/gnome-shell-calendar-server", "", false},
-		{"/usr/bin/gnome-shell (deleted) (deleted)", "", false},
-		{"", "", false},
+		{"/usr/bin/gnome-shell", "/usr/bin/gnome-shell", false, true},
+		{"/usr/bin/gnome-shell (deleted)", "/usr/bin/gnome-shell", true, true},
+		{"/usr/bin/python3.14", "", false, false},
+		{"/tmp/gnome-shell/evil", "", false, false},
+		{"/usr/libexec/gnome-shell-calendar-server", "", false, false},
+		{"/usr/bin/gnome-shell (deleted) (deleted)", "", true, false},
+		{"", "", false, false},
 	} {
-		path, ok := shellExe(c.exe)
-		if ok != c.ok || ok && path != c.path {
-			t.Errorf("shellExe(%q) = %q, %v", c.exe, path, ok)
+		path, deleted, ok := shellExe(c.exe)
+		if ok != c.ok || ok && (path != c.path || deleted != c.deleted) {
+			t.Errorf("shellExe(%q) = %q, %v, %v", c.exe, path, deleted, ok)
 		}
+	}
+}
+
+func TestSameExe(t *testing.T) {
+	file := func(dev, ino uint64, nlink uint64, uid, perm uint32) *syscall.Stat_t {
+		return &syscall.Stat_t{Dev: dev, Ino: ino, Nlink: nlink, Uid: uid, Mode: syscall.S_IFREG | perm}
+	}
+	cur := file(1, 100, 1, 0, 0o755)
+	for _, c := range []struct {
+		name    string
+		run     *syscall.Stat_t
+		deleted bool
+		ok      bool
+	}{
+		{"same inode", file(1, 100, 1, 0, 0o755), false, true},
+		{"different inode", file(1, 200, 1, 0, 0o755), false, false},
+		{"different dev", file(2, 100, 1, 0, 0o755), false, false},
+		{"deleted, unlinked, root, 0755", file(1, 300, 0, 0, 0o755), true, true},
+		{"deleted, still linked", file(1, 300, 1, 0, 0o755), true, false},
+		{"deleted, user-owned", file(1, 300, 0, 1000, 0o755), true, false},
+		{"deleted, group-writable", file(1, 300, 0, 0, 0o775), true, false},
+		{"deleted, not a regular file", &syscall.Stat_t{Mode: syscall.S_IFDIR | 0o755}, true, false},
+	} {
+		if err := sameExe(c.run, cur, c.deleted); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// A process can mount any binary over /usr/bin/gnome-shell in its own mount
+// namespace; its /proc/PID/exe link then reads /usr/bin/gnome-shell.
+func TestExeIsShellRefusesBindMount(t *testing.T) {
+	const sh = "/usr/bin/gnome-shell"
+	bwrap, err := exec.LookPath("bwrap")
+	sleep, err2 := exec.LookPath("sleep")
+	if _, err3 := os.Stat(sh); err != nil || err2 != nil || err3 != nil {
+		t.Skip("needs bwrap, sleep and " + sh)
+	}
+	cmd := exec.Command(bwrap, "--die-with-parent", "--dev-bind", "/", "/", "--ro-bind", sleep, sh, sh, "30")
+	if err := cmd.Start(); err != nil {
+		t.Skip("bwrap: ", err)
+	}
+	done := make(chan struct{})
+	go func() { cmd.Wait(); close(done) }()
+	t.Cleanup(func() { cmd.Process.Kill(); <-done })
+	// bwrap runs the command as its child
+	var proc string
+	for deadline := time.Now().Add(5 * time.Second); proc == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		select {
+		case <-done:
+			t.Skip("bwrap is not usable here")
+		default:
+		}
+		kids, _ := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", cmd.Process.Pid, cmd.Process.Pid))
+		for _, k := range strings.Fields(string(kids)) {
+			if link, _ := os.Readlink("/proc/" + k + "/exe"); link == sh {
+				proc = "/proc/" + k + "/exe"
+			}
+		}
+	}
+	if proc == "" {
+		t.Skip("bwrap child not found")
+	}
+	err = exeIsShell(proc)
+	if err == nil || !strings.Contains(err.Error(), "not the file at its path") {
+		t.Fatalf("bind-mounted %s accepted: %v", sleep, err)
 	}
 }
 

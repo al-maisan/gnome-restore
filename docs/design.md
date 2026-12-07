@@ -112,10 +112,14 @@ refuse to rewrite such a file.
   therefore trusted only if `/proc/PID/exe` of its process is a file named
   `gnome-shell` that only root can have changed: a regular file, and it and
   every directory up to `/` owned by root and not writable by group or
-  others, no symlinks. After an upgrade the link reads
-  "`gnome-shell (deleted)`"; the file now at that path is checked. A
-  gnome-shell built and run from the user's home is not trusted (accepted
-  cost). The trusted owner's unique name is then pinned for the client's
+  others, no symlinks. The link shows the path in the process's own mount
+  namespace, where anything may be bind-mounted, so the inode actually
+  running (`stat` of `/proc/PID/exe`) must also be the file at that path
+  (same device and inode). After an upgrade the link reads
+  "`gnome-shell (deleted)`": the file now at that path is checked as above,
+  and the running inode must be an unlinked regular file owned by root and
+  not writable by group or others. A gnome-shell built and run from the
+  user's home is not trusted (accepted cost). The trusted owner's unique name is then pinned for the client's
   life. A later new owner is warned about once and ignored; unique names
   are never reused, so once gnome-shell is gone calls just fail (a new
   gnome-shell means a new login, and systemd restarts the daemon with it).

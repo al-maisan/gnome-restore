@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -153,26 +154,65 @@ func (c *Client) isShell(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-	if err != nil {
+	if err := exeIsShell(fmt.Sprintf("/proc/%d/exe", pid)); err != nil {
 		return fmt.Errorf("%s owner %s: %w", shellName, name, err)
-	}
-	path, ok := shellExe(exe)
-	if !ok {
-		return fmt.Errorf("%s owner %s is %q, not gnome-shell", shellName, name, exe)
-	}
-	if err := trustedPath(path, os.Lstat); err != nil {
-		return fmt.Errorf("%s owner %s: untrusted gnome-shell: %w", shellName, name, err)
 	}
 	return nil
 }
 
+// exeIsShell checks that <proc>, a /proc/PID/exe link, is a trusted
+// gnome-shell binary.
+func exeIsShell(proc string) error {
+	link, err := os.Readlink(proc)
+	if err != nil {
+		return err
+	}
+	path, deleted, ok := shellExe(link)
+	if !ok {
+		return fmt.Errorf("%q is not gnome-shell", link)
+	}
+	if err := trustedPath(path, os.Lstat); err != nil {
+		return fmt.Errorf("untrusted gnome-shell: %w", err)
+	}
+	// The link is the path in the process's own mount namespace, where
+	// anything may be mounted there: check the inode actually running.
+	run, err := os.Stat(proc)
+	if err != nil {
+		return err
+	}
+	cur, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	return sameExe(run.Sys().(*syscall.Stat_t), cur.Sys().(*syscall.Stat_t), deleted)
+}
+
 // shellExe returns the path of <exe>, a /proc/PID/exe link, if it is named
-// gnome-shell. A binary replaced by an upgrade reads "<path> (deleted)"; the
-// path is then checked as it is now.
-func shellExe(exe string) (string, bool) {
-	path := strings.TrimSuffix(exe, " (deleted)")
-	return path, filepath.Base(path) == "gnome-shell"
+// gnome-shell. A binary replaced by an upgrade reads "<path> (deleted)".
+func shellExe(exe string) (path string, deleted, ok bool) {
+	path, deleted = strings.CutSuffix(exe, " (deleted)")
+	return path, deleted, filepath.Base(path) == "gnome-shell"
+}
+
+// sameExe checks that the running binary <run> is the file now at the path,
+// <cur>. A binary replaced by an upgrade (<deleted>) has no path left; it
+// must then be an unlinked regular file that only root could write.
+func sameExe(run, cur *syscall.Stat_t, deleted bool) error {
+	if !deleted {
+		if run.Dev != cur.Dev || run.Ino != cur.Ino {
+			return errors.New("the running binary is not the file at its path")
+		}
+		return nil
+	}
+	switch {
+	case run.Mode&syscall.S_IFMT != syscall.S_IFREG || run.Nlink != 0:
+		return errors.New("the running binary is not an unlinked regular file")
+	case run.Uid != 0:
+		return errors.New("the running binary is not owned by root")
+	case run.Mode&0o022 != 0:
+		return errors.New("the running binary is writable by group or others")
+	}
+	return nil
 }
 
 // trustedPath checks that only root can have changed the binary at <path>:
