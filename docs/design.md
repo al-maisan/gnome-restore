@@ -66,7 +66,8 @@ The restore phase ends when all slots are filled or after 2 min; tracking
 starts only then, so a half-restored state is never saved.
 
 gnome-terminal does not reopen its windows, so the daemon starts it with one
-`--window` per missing terminal window.
+`--window` per missing terminal window, at most 16: any app can claim the
+`org.gnome.Terminal` wm_class and get hundreds of windows saved.
 
 ## 5. Leaving apps out
 
@@ -101,3 +102,27 @@ refuse to rewrite such a file.
   has one too). A caller it cannot check, e.g. one that has exited, is
   refused as well. All of this is asynchronous, so it never blocks the shell.
 - The extension logs a warning if another process holds its bus name.
+- The daemon and the commands never call the extension's well-known bus
+  name: any process of the user can take it, e.g. while the screen is locked
+  and the extension is off. They call the extension's object on gnome-shell's
+  own connection, and wait for the extension until that connection exports
+  its interface.
+- gnome-shell claims `org.gnome.Shell` with `ALLOW_REPLACEMENT` (checked in
+  51.1), so any process of the user can take that name too. The owner is
+  therefore trusted only if `/proc/PID/exe` of its process is a file named
+  `gnome-shell` that only root can have changed: a regular file, and it and
+  every directory up to `/` owned by root and not writable by group or
+  others, no symlinks. The link shows the path in the process's own mount
+  namespace, where anything may be bind-mounted, so the inode actually
+  running (`stat` of `/proc/PID/exe`) must also be the file at that path
+  (same device and inode). After an upgrade the link reads
+  "`gnome-shell (deleted)`": the file now at that path is checked as above,
+  and the running inode must be an unlinked regular file owned by root and
+  not writable by group or others. A gnome-shell built and run from the
+  user's home is not trusted (accepted cost). The trusted owner's unique name is then pinned for the client's
+  life. A later new owner is warned about once and ignored; unique names
+  are never reused, so once gnome-shell is gone calls just fail (a new
+  gnome-shell means a new login, and systemd restarts the daemon with it).
+- `wm_class` is set by the app (on Wayland, any valid UTF-8), so the commands
+  print names with unprintable characters (or that the exclude list would
+  refuse) Go-quoted (`%q`): no terminal escapes get through.

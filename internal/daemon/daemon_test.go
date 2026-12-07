@@ -3,11 +3,14 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -222,5 +225,39 @@ func TestRunDoesNotSaveExcludedApps(t *testing.T) {
 	defer st.mu.Unlock()
 	if len(st.st.Windows) != 2 {
 		t.Fatalf("change not applied: %+v", st.st.Windows)
+	}
+}
+
+func TestSpawnIsCapped(t *testing.T) {
+	var saved []window.Window
+	for i := range 40 {
+		saved = append(saved, win(fmt.Sprint("o", i), "org.gnome.Terminal", "t", uint64(i), 0))
+	}
+	var started []string
+	d := testDaemon(&fakeShell{}, &memStore{}, "s", &started)
+	var logs bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	d.spawn(nil, NewRestorer(saved))
+	if len(started) != 1+maxSpawn || !strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("started %d args, log:\n%s", len(started), logs.String())
+	}
+}
+
+func TestRunDropsExcludedAppsFromRestoredState(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "old", Windows: []window.Window{
+		win("o1", "brave", "Mail", 1, 3),
+		win("o2", "slack", "Slack", 2, 2),
+	}}}
+	var started []string
+	d := testDaemon(sh, st, "new", &started)
+	d.Excluded = func() map[string]bool { return map[string]bool{"slack": true} }
+	d.RestoreTimeout = 20 * time.Millisecond
+	runFor(d, 50*time.Millisecond)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.saves == 0 || st.st.Session != "new" || len(st.st.Windows) != 1 || st.st.Windows[0].Class != "brave" {
+		t.Fatalf("saved %d times: %+v", st.saves, st.st)
 	}
 }

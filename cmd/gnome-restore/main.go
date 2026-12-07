@@ -108,6 +108,9 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	defer client.Close()
+	client.OnReplaced = func(pinned, owner string) {
+		log.Warn("org.gnome.Shell has a new owner, keeping gnome-shell's connection", "shell", pinned, "owner", owner)
+	}
 
 	session, err := sessionID(ctx, client)
 	if err != nil {

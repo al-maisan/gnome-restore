@@ -33,7 +33,7 @@ session is ending.
 **Restoring.** Once per login (boot id + gnome-shell PID), for up to 2 min:
 
 1. Apps that do not reopen their own windows are started:
-   `gnome-terminal --window …`, one per missing terminal window.
+   `gnome-terminal --window …`, one per missing terminal window (at most 16).
 2. Each new window is paired with a saved window of the same app (`wm_class`):
    first by title (≥ 80 % similar), else — after 15 s, since browsers change
    titles while loading — by creation order.

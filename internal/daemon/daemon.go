@@ -35,6 +35,10 @@ var Spawners = map[string]Spawner{
 	"org.gnome.Terminal": {Command: "gnome-terminal", WindowArg: "--window"},
 }
 
+// maxSpawn caps the windows a spawner opens at login: any app can claim a
+// spawner's wm_class and get up to state.MaxWindows windows saved.
+const maxSpawn = 16
+
 // Spawner describes how to open n windows of an app.
 type Spawner struct {
 	Command   string
@@ -89,6 +93,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		st = state.State{}
 	}
 	saved := d.keep(st.Windows)
+	st.Windows = saved // excluded apps are never written again
 	if st.Session != d.Session && len(saved) > 0 {
 		d.restore(ctx, saved)
 		if ctx.Err() != nil {
@@ -105,7 +110,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	} else if st.Session == d.Session {
 		d.Log.Info("layout already restored in this session")
 	}
-	d.track(ctx, st.Windows)
+	d.track(ctx, saved)
 	return nil
 }
 
@@ -189,6 +194,10 @@ func (d *Daemon) spawn(current []window.Window, r *Restorer) {
 		n := r.Pending(class) - open[class]
 		if n <= 0 {
 			continue
+		}
+		if n > maxSpawn {
+			d.Log.Warn("too many windows to open, opening fewer", "command", sp.Command, "missing", n, "max", maxSpawn)
+			n = maxSpawn
 		}
 		args := make([]string, n)
 		for i := range args {
