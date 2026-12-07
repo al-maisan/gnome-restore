@@ -25,13 +25,13 @@ type fakeShell struct {
 
 func (f *fakeShell) Ready(context.Context) (bool, error) { return true, nil }
 
-func (f *fakeShell) List(context.Context) ([]window.Window, error) {
+func (f *fakeShell) List(context.Context) (window.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.listOK {
-		return nil, errors.New("extension off")
+		return window.Snapshot{}, errors.New("extension off")
 	}
-	return slices.Clone(f.wins), nil
+	return window.Snapshot{Windows: slices.Clone(f.wins)}, nil
 }
 
 func (f *fakeShell) Place(_ context.Context, id string, g window.Geometry) error {
@@ -121,5 +121,38 @@ func TestRunNeverSavesWhenListFails(t *testing.T) {
 	runFor(d, 50*time.Millisecond)
 	if st.saves != 0 || len(st.st.Windows) != 1 {
 		t.Fatalf("layout overwritten: %+v", st.st)
+	}
+}
+
+func TestRunStopsSavingWhenSessionEnds(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "s", Windows: []window.Window{win("o1", "brave", "Mail", 1, 3)}}}
+	var started []string
+	d := testDaemon(sh, st, "s", &started)
+	ending := make(chan struct{})
+	close(ending)
+	d.Ending = ending
+	now := t0
+	d.Now = func() time.Time { now = now.Add(time.Minute); return now } // every poll is past Settle
+	runFor(d, 50*time.Millisecond)
+	if st.saves != 0 {
+		t.Fatalf("saved after session end: %+v", st.st)
+	}
+}
+
+func TestRunSavesWhileSessionRuns(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
+		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}
+	st := &memStore{st: state.State{Session: "s"}}
+	var started []string
+	d := testDaemon(sh, st, "s", &started)
+	d.Ending = make(chan struct{})
+	var mu sync.Mutex
+	now := t0
+	d.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
+	runFor(d, 50*time.Millisecond)
+	if st.saves == 0 || len(st.st.Windows) != 1 {
+		t.Fatalf("not saved: %+v", st.st)
 	}
 }

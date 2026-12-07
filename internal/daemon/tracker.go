@@ -17,7 +17,8 @@ import (
 // would replace the layout with a partial one. So a snapshot is saved only
 // once the set of windows has been unchanged for Settle. Moves within an
 // unchanged set are saved right away; title-only changes at most every
-// TitleInterval to spare the disk.
+// TitleInterval to spare the disk. An empty set is never saved: it is what
+// a logout leaves behind, never a layout worth restoring.
 type Tracker struct {
 	Settle        time.Duration
 	TitleInterval time.Duration
@@ -47,7 +48,7 @@ func (t *Tracker) Observe(now time.Time, current []window.Window) ([]window.Wind
 		t.ids = ids
 		t.changed = now
 	}
-	if now.Sub(t.changed) < t.Settle {
+	if len(snap) == 0 || now.Sub(t.changed) < t.Settle {
 		return nil, false
 	}
 	switch {

@@ -18,6 +18,8 @@ const (
 	objectPath = "/io/github/almaisan/GnomeRestore"
 	iface      = busName
 	shellName  = "org.gnome.Shell"
+	smPath     = "/org/gnome/SessionManager"
+	smIface    = "org.gnome.SessionManager"
 	// maxReply bounds the JSON we are willing to parse.
 	maxReply = 4 << 20
 )
@@ -54,20 +56,47 @@ func (c *Client) ShellPID(ctx context.Context) (uint32, error) {
 	return pid, err
 }
 
-// List returns all normal windows.
-func (c *Client) List(ctx context.Context) ([]window.Window, error) {
+// SessionOver returns a channel that is closed when gnome-session starts
+// ending the session (logout, shutdown, reboot). gnome-session emits the
+// signal before apps are stopped and needs no reply, so a stuck daemon
+// cannot delay a logout.
+func (c *Client) SessionOver() (<-chan struct{}, error) {
+	if err := c.conn.AddMatchSignal(
+		dbus.WithMatchObjectPath(smPath),
+		dbus.WithMatchInterface(smIface),
+		dbus.WithMatchMember("SessionOver"),
+	); err != nil {
+		return nil, fmt.Errorf("subscribe to SessionOver: %w", err)
+	}
+	sigs := make(chan *dbus.Signal, 8)
+	c.conn.Signal(sigs)
+	over := make(chan struct{})
+	go func() {
+		for sig := range sigs {
+			if sig.Path == smPath && sig.Name == smIface+".SessionOver" {
+				close(over)
+				c.conn.RemoveSignal(sigs)
+				return
+			}
+		}
+	}()
+	return over, nil
+}
+
+// List returns all normal windows and the workspace mode.
+func (c *Client) List(ctx context.Context) (window.Snapshot, error) {
 	var reply string
 	if err := c.obj.CallWithContext(ctx, iface+".List", 0).Store(&reply); err != nil {
-		return nil, err
+		return window.Snapshot{}, err
 	}
 	if len(reply) > maxReply {
-		return nil, fmt.Errorf("List reply too large (%d bytes)", len(reply))
+		return window.Snapshot{}, fmt.Errorf("List reply too large (%d bytes)", len(reply))
 	}
-	var wins []window.Window
-	if err := json.Unmarshal([]byte(reply), &wins); err != nil {
-		return nil, fmt.Errorf("List reply: %w", err)
+	var snap window.Snapshot
+	if err := json.Unmarshal([]byte(reply), &snap); err != nil {
+		return window.Snapshot{}, fmt.Errorf("List reply: %w", err)
 	}
-	return wins, nil
+	return snap, nil
 }
 
 // Place moves window id to g.

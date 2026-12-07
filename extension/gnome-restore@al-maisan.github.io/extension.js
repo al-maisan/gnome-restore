@@ -14,7 +14,7 @@ const IFACE_XML = `
 <node>
   <interface name="${BUS_NAME}">
     <method name="List">
-      <arg type="s" direction="out" name="windows"/>
+      <arg type="s" direction="out" name="snapshot"/>
     </method>
     <method name="Place">
       <arg type="s" direction="in" name="id"/>
@@ -95,9 +95,12 @@ function parseGeometry(json) {
     };
 }
 
+// With dynamic workspaces gnome-shell also removes empty workspaces in
+// between, so a window sent past an empty one lands lower; the daemon only
+// sends windows to reachable workspaces in that mode.
 function moveToWorkspace(win, index) {
     const manager = global.workspace_manager;
-    // with dynamic workspaces, missing ones are only kept if a window is on them
+    // missing workspaces are only kept if a window is on them
     for (let i = manager.n_workspaces; i <= index; i++) {
         win.change_workspace_by_index(i - 1, false);
         manager.append_new_workspace(false, 0);
@@ -141,7 +144,10 @@ function place(win, g) {
 export default class GnomeRestoreExtension extends Extension {
     enable() {
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE_XML, {
-            List: () => JSON.stringify(trackedWindows().map(describe)),
+            List: () => JSON.stringify({
+                dynamic_workspaces: Meta.prefs_get_dynamic_workspaces(),
+                windows: trackedWindows().map(describe),
+            }),
             Place: (id, json) => {
                 const g = parseGeometry(json);
                 const win = trackedWindows().find(w => String(w.get_id()) === id);

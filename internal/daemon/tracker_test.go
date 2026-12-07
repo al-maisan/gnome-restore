@@ -88,3 +88,11 @@ func TestTrackerDropsInvalidWindows(t *testing.T) {
 		t.Fatalf("got %v %v", snap, ok)
 	}
 }
+
+func TestTrackerNeverSavesEmptySet(t *testing.T) {
+	tr := NewTracker(t0, []window.Window{win("a", "brave", "x", 1, 0)})
+	tr.Observe(t0, nil)
+	if snap, ok := tr.Observe(t0.Add(time.Hour), nil); ok {
+		t.Fatalf("saved empty set: %v", snap)
+	}
+}

@@ -27,8 +27,14 @@ At logout apps quit one by one before the daemon is stopped. Saving then
 would replace the layout with an empty or partial one. The daemon therefore
 saves only once the *set* of windows has been unchanged for 20 s. Moves of
 existing windows are saved at once; title-only changes at most once a minute
-(titles change constantly). Nothing is saved on exit or while `List` fails
-(lock screen, shell going down).
+(titles change constantly). Nothing is saved on exit, while `List` fails
+(lock screen, shell going down), or when no window is open.
+
+The settle rule alone is not enough if logout takes longer than 20 s. So the
+daemon also listens for gnome-session's `SessionOver` signal and stops saving
+for good when it arrives. gnome-session 51 emits it when the end-session
+phase starts, before apps are stopped; it needs no reply, so a stuck daemon
+cannot delay a logout (unlike registering as a session client).
 
 Cost: a window opened less than 20 s before logout is not remembered.
 
@@ -46,8 +52,17 @@ Matching a new window to a saved one (same `wm_class`):
    signal left.
 
 Wayland clients may ignore a move, so each placement is checked and resent up
-to 3 times. The restore phase ends when all slots are filled or after 2 min;
-tracking starts only then, so a half-restored state is never saved.
+to 3 times.
+
+With dynamic workspaces gnome-shell removes empty workspaces in between, so a
+window sent to workspace 3 while 2 is empty lands lower. In that mode
+(`List` reports it) a window is only sent to a workspace at most one above the
+highest occupied one, lowest workspace first; the others wait. When the
+restore time is up, the waiting windows are placed lowest first, so the
+workspaces at least keep their order.
+
+The restore phase ends when all slots are filled or after 2 min; tracking
+starts only then, so a half-restored state is never saved.
 
 gnome-terminal does not reopen its windows, so the daemon starts it with one
 `--window` per missing terminal window.

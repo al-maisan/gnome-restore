@@ -19,7 +19,7 @@ import (
 // Shell is the extension's interface.
 type Shell interface {
 	Ready(ctx context.Context) (bool, error)
-	List(ctx context.Context) ([]window.Window, error)
+	List(ctx context.Context) (window.Snapshot, error)
 	Place(ctx context.Context, id string, g window.Geometry) error
 }
 
@@ -46,7 +46,10 @@ type Daemon struct {
 	Shell   Shell
 	Store   Store
 	Session string // identifies this login
-	Log     *slog.Logger
+	// Ending is closed when the session starts to end; from then on nothing
+	// is saved. nil means never.
+	Ending <-chan struct{}
+	Log    *slog.Logger
 	// Start launches a command without waiting for it; nil uses exec.
 	Start func(name string, args ...string) error
 
@@ -123,32 +126,49 @@ func (d *Daemon) restore(ctx context.Context, saved []window.Window) {
 	r := NewRestorer(saved)
 	deadline := d.Now().Add(d.RestoreTimeout)
 	spawned := false
-	for ctx.Err() == nil && !r.Done() && d.Now().Before(deadline) {
-		wins, err := d.list(ctx)
+	for ctx.Err() == nil && !d.ending() && !r.Done() && d.Now().Before(deadline) {
+		snap, err := d.list(ctx)
 		if err != nil {
 			d.Log.Debug("list failed", "err", err)
 		} else {
 			if !spawned {
-				d.spawn(wins, r)
+				d.spawn(snap.Windows, r)
 				spawned = true
 			}
-			for _, a := range r.Step(d.Now(), wins) {
-				cctx, cancel := context.WithTimeout(ctx, d.CallTimeout)
-				err := d.Shell.Place(cctx, a.ID, a.Geometry)
-				cancel()
-				if err != nil {
-					d.Log.Warn("place failed", "class", a.Class, "id", a.ID, "err", err)
-				} else {
-					d.Log.Debug("placed", "class", a.Class, "id", a.ID, "workspace", a.Geometry.Workspace)
-				}
-			}
+			d.place(ctx, r.Step(d.Now(), snap))
 		}
 		sleep(ctx, d.RestorePoll)
 	}
+	if ctx.Err() != nil || d.ending() {
+		return
+	}
+	d.place(ctx, r.Flush())
 	if !r.Done() {
 		d.Log.Info("restore finished with unclaimed windows (app not started?)")
 	} else {
 		d.Log.Info("restore finished")
+	}
+}
+
+func (d *Daemon) place(ctx context.Context, as []Assignment) {
+	for _, a := range as {
+		cctx, cancel := context.WithTimeout(ctx, d.CallTimeout)
+		err := d.Shell.Place(cctx, a.ID, a.Geometry)
+		cancel()
+		if err != nil {
+			d.Log.Warn("place failed", "class", a.Class, "id", a.ID, "err", err)
+		} else {
+			d.Log.Debug("placed", "class", a.Class, "id", a.ID, "workspace", a.Geometry.Workspace)
+		}
+	}
+}
+
+func (d *Daemon) ending() bool {
+	select {
+	case <-d.Ending:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -178,10 +198,15 @@ func (d *Daemon) spawn(current []window.Window, r *Restorer) {
 func (d *Daemon) track(ctx context.Context, saved []window.Window) {
 	t := NewTracker(d.Now(), saved)
 	for ctx.Err() == nil {
-		if wins, err := d.list(ctx); err != nil {
+		if d.ending() {
+			d.Log.Info("session ending, saving stopped")
+			<-ctx.Done()
+			return
+		}
+		if cur, err := d.list(ctx); err != nil {
 			// extension off (screen locked, shell going down): skip, never save
 			d.Log.Debug("list failed", "err", err)
-		} else if snap, ok := t.Observe(d.Now(), wins); ok {
+		} else if snap, ok := t.Observe(d.Now(), cur.Windows); ok && !d.ending() {
 			if err := d.Store.Save(state.State{Session: d.Session, Windows: snap}); err != nil {
 				d.Log.Error("save failed", "err", err)
 			} else {
@@ -192,7 +217,7 @@ func (d *Daemon) track(ctx context.Context, saved []window.Window) {
 	}
 }
 
-func (d *Daemon) list(ctx context.Context) ([]window.Window, error) {
+func (d *Daemon) list(ctx context.Context) (window.Snapshot, error) {
 	cctx, cancel := context.WithTimeout(ctx, d.CallTimeout)
 	defer cancel()
 	return d.Shell.List(cctx)

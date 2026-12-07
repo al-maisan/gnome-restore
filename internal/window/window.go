@@ -43,6 +43,12 @@ type Window struct {
 	Geometry
 }
 
+// Snapshot is the reply of the extension's List call.
+type Snapshot struct {
+	DynamicWorkspaces bool     `json:"dynamic_workspaces"`
+	Windows           []Window `json:"windows"`
+}
+
 // Validate checks the ranges the extension accepts.
 func (g Geometry) Validate() error {
 	switch {

@@ -82,8 +82,14 @@ func run(log *slog.Logger, path string) error {
 	if err != nil {
 		return err
 	}
+	ending, err := client.SessionOver()
+	if err != nil {
+		return err
+	}
 	log.Info("started", "version", versionString(), "state", path)
-	return daemon.New(client, state.Store{Path: path}, session, log).Run(ctx)
+	d := daemon.New(client, state.Store{Path: path}, session, log)
+	d.Ending = ending
+	return d.Run(ctx)
 }
 
 // sessionID is boot id + gnome-shell PID: unique per login.

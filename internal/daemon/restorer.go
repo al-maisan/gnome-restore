@@ -29,6 +29,10 @@ type placed struct {
 // (browsers change titles while pages load) takes the earliest-created
 // remaining slot. Placed windows are re-checked and re-placed up to
 // MaxAttempts times because Wayland clients may ignore the first move.
+//
+// With dynamic workspaces gnome-shell removes empty workspaces in between,
+// so a window is only sent to a workspace at most one above the highest
+// occupied one; others wait until lower workspaces fill up, or until Flush.
 type Restorer struct {
 	Threshold   float64
 	Wait        time.Duration
@@ -39,7 +43,8 @@ type Restorer struct {
 	slots   map[string][]window.Window // class -> unclaimed saved windows
 	seen    map[string]time.Time       // id -> first time seen usable
 	handled map[string]bool            // ids placed or without a slot
-	placed  map[string]*placed         // ids being verified
+	placed  map[string]*placed         // ids claimed: waiting, placed or being verified
+	dynamic bool
 }
 
 // NewRestorer returns a Restorer for the saved windows.
@@ -78,11 +83,10 @@ func (r *Restorer) Done() bool {
 }
 
 // Step takes the current windows and returns the moves to make now.
-func (r *Restorer) Step(now time.Time, current []window.Window) []Assignment {
-	wins := append([]window.Window(nil), current...)
+func (r *Restorer) Step(now time.Time, snap window.Snapshot) []Assignment {
+	r.dynamic = snap.DynamicWorkspaces
+	wins := append([]window.Window(nil), snap.Windows...)
 	sort.SliceStable(wins, func(i, j int) bool { return wins[i].Seq < wins[j].Seq })
-
-	out := r.verify(now, wins)
 
 	var fresh []window.Window
 	for _, w := range wins {
@@ -124,7 +128,7 @@ func (r *Restorer) Step(now time.Time, current []window.Window) []Assignment {
 			taken[w.Class] = map[int]bool{}
 		}
 		taken[w.Class][p.slot] = true
-		out = append(out, r.assign(now, w, r.slots[w.Class][p.slot]))
+		r.assign(w, r.slots[w.Class][p.slot])
 	}
 	r.dropTaken(taken)
 
@@ -134,16 +138,31 @@ func (r *Restorer) Step(now time.Time, current []window.Window) []Assignment {
 		if r.handled[w.ID] || now.Sub(r.seen[w.ID]) < r.Wait || len(r.slots[w.Class]) == 0 {
 			continue
 		}
-		out = append(out, r.assign(now, w, r.slots[w.Class][0]))
+		r.assign(w, r.slots[w.Class][0])
 		r.slots[w.Class] = r.slots[w.Class][1:]
 	}
+	return r.moves(now, wins)
+}
+
+// Flush returns the moves for windows still waiting for a reachable
+// workspace, lowest workspace first, and ends all verification. Used when
+// the restore time is up: workspaces then keep their order even if one in
+// between stays empty.
+func (r *Restorer) Flush() []Assignment {
+	var out []Assignment
+	for id, p := range r.placed {
+		if p.attempts == 0 {
+			out = append(out, Assignment{ID: id, Class: p.class, Geometry: p.target})
+		}
+	}
+	clear(r.placed)
+	sortByWorkspace(out)
 	return out
 }
 
-func (r *Restorer) assign(now time.Time, w, slot window.Window) Assignment {
+func (r *Restorer) assign(w, slot window.Window) {
 	r.handled[w.ID] = true
-	r.placed[w.ID] = &placed{target: slot.Geometry, class: w.Class, attempts: 1, last: now}
-	return Assignment{ID: w.ID, Class: w.Class, Geometry: slot.Geometry}
+	r.placed[w.ID] = &placed{target: slot.Geometry, class: w.Class}
 }
 
 func (r *Restorer) dropTaken(taken map[string]map[int]bool) {
@@ -158,24 +177,51 @@ func (r *Restorer) dropTaken(taken map[string]map[int]bool) {
 	}
 }
 
-// verify re-sends placements that did not stick.
-func (r *Restorer) verify(now time.Time, wins []window.Window) []Assignment {
+// moves sends claimed windows to their slot and re-sends placements that
+// did not stick.
+func (r *Restorer) moves(now time.Time, wins []window.Window) []Assignment {
 	byID := make(map[string]window.Window, len(wins))
+	top := 0 // highest occupied workspace
 	for _, w := range wins {
 		byID[w.ID] = w
-	}
-	var out []Assignment
-	for id, p := range r.placed {
-		w, ok := byID[id]
-		switch {
-		case !ok, window.Close(w.Geometry, p.target, r.Tolerance), p.attempts >= r.MaxAttempts:
-			delete(r.placed, id)
-		case now.Sub(p.last) >= r.Retry:
-			p.attempts++
-			p.last = now
-			out = append(out, Assignment{ID: id, Class: p.class, Geometry: p.target})
+		if !w.Sticky {
+			top = max(top, w.Workspace)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	ids := make([]string, 0, len(r.placed))
+	for id := range r.placed {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		a, b := r.placed[ids[i]].target.Workspace, r.placed[ids[j]].target.Workspace
+		return a < b || a == b && ids[i] < ids[j]
+	})
+	var out []Assignment
+	for _, id := range ids {
+		p := r.placed[id]
+		w, ok := byID[id]
+		switch {
+		case !ok, p.attempts > 0 && window.Close(w.Geometry, p.target, r.Tolerance), p.attempts >= r.MaxAttempts:
+			delete(r.placed, id)
+			continue
+		case p.attempts > 0 && now.Sub(p.last) < r.Retry:
+			continue
+		case r.dynamic && !p.target.Sticky && p.target.Workspace > top+1:
+			continue // would land lower; wait for windows on the workspaces below
+		}
+		p.attempts++
+		p.last = now
+		if !p.target.Sticky {
+			top = max(top, p.target.Workspace)
+		}
+		out = append(out, Assignment{ID: id, Class: p.class, Geometry: p.target})
+	}
 	return out
+}
+
+func sortByWorkspace(as []Assignment) {
+	sort.Slice(as, func(i, j int) bool {
+		a, b := as[i].Geometry.Workspace, as[j].Geometry.Workspace
+		return a < b || a == b && as[i].ID < as[j].ID
+	})
 }

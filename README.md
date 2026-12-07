@@ -20,7 +20,8 @@ windows has been unchanged for 20 s. At logout apps close one by one before
 the daemon stops; this rule keeps that half-closed state from replacing the
 layout. Moves of existing windows are saved right away, title-only changes at
 most once a minute. Nothing is saved while the extension is unavailable (lock
-screen).
+screen), when no window is open, or once gnome-session signals that the
+session is ending.
 
 **Restoring.** Once per login (boot id + gnome-shell PID), for up to 2 min:
 
@@ -39,9 +40,9 @@ each app's own "continue where you left off" setting for that.
 
 - gnome-terminal working directories and tabs are not restored; terminals open in `$HOME`.
 - Matching is a best guess when several windows of one app have similar titles.
-- With dynamic workspaces GNOME removes empty workspaces in between, so a
-  window may land one workspace lower than saved. Fixed workspaces
-  (Settings → Multitasking) do not have this problem.
+- With dynamic workspaces, if an app that had windows on a lower workspace
+  does not start, windows above it move down to close the gap (GNOME does not
+  keep empty workspaces in between).
 - A window opened less than 20 s before logout is not remembered.
 - Any process of your user on the session bus can call `List` (window titles)
   and `Place`. That is the same trust level as the rest of your session.
