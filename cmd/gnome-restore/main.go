@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/al-maisan/gnome-restore/internal/daemon"
+	"github.com/al-maisan/gnome-restore/internal/exclude"
 	"github.com/al-maisan/gnome-restore/internal/shell"
 	"github.com/al-maisan/gnome-restore/internal/state"
 )
@@ -49,6 +50,10 @@ type options struct {
 // flags defines the command line; gnome-restore.1 documents every flag.
 func flags(o *options) *flag.FlagSet {
 	fs := flag.NewFlagSet("gnome-restore", flag.ExitOnError)
+	fs.Usage = func() {
+		printUsage(fs.Output())
+		fs.PrintDefaults()
+	}
 	fs.BoolVar(&o.debug, "debug", false, "verbose logging")
 	fs.StringVar(&o.state, "state", "", "state file (default $XDG_STATE_HOME/gnome-restore/state.json)")
 	fs.BoolVar(&o.version, "version", false, "print version and exit")
@@ -56,6 +61,14 @@ func flags(o *options) *flag.FlagSet {
 }
 
 func main() {
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		e, err := realEnv(os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gnome-restore: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(command(os.Args[1], os.Args[2:], e))
+	}
 	var o options
 	fs := flags(&o)
 	_ = fs.Parse(os.Args[1:]) // ExitOnError
@@ -105,9 +118,17 @@ func run(log *slog.Logger, path string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("started", "version", versionString(), "state", path)
+	excludePath, err := exclude.DefaultPath()
+	if err != nil {
+		return err
+	}
+	excluded := &exclude.Watcher{Path: excludePath, OnError: func(err error) {
+		log.Warn("cannot read the exclude list, keeping the last one", "err", err)
+	}}
+	log.Info("started", "version", versionString(), "state", path, "exclude", excludePath)
 	d := daemon.New(client, state.Store{Path: path}, session, log)
 	d.Ending = ending
+	d.Excluded = excluded.Excluded
 	return d.Run(ctx)
 }
 

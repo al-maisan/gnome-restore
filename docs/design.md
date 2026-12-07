@@ -68,7 +68,19 @@ starts only then, so a half-restored state is never saved.
 gnome-terminal does not reopen its windows, so the daemon starts it with one
 `--window` per missing terminal window.
 
-## 5. Security
+## 5. Leaving apps out
+
+The exclude list is a text file of `wm_class` names
+(`$XDG_CONFIG_HOME/gnome-restore/exclude`), edited by hand or with
+`gnome-restore exclude/include`. The daemon checks the file's mtime and
+size on every poll and re-reads it when they change, so no restart or
+signal is needed. Excluded windows are removed before both the restorer
+and the tracker see them: they are never placed, never saved, and their
+opening or closing does not reset the settle timer. A list that cannot be
+parsed is reported once and the last good list stays in use; the commands
+refuse to rewrite such a file.
+
+## 6. Security
 
 - State file `$XDG_STATE_HOME/gnome-restore/state.json`: mode 0600, written
   atomically (temp file + rename). Window titles are private data and are not

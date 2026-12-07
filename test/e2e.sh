@@ -212,4 +212,24 @@ run gnome-calculator
 sleep 25
 check "SessionOver from gnome-session (joined later) stops saving" "1 no" "$(grep -c 'session ending' "$tmp/daemon.log") $([[ -e $state ]] && echo yes || echo no)"
 
+stop_all
+
+echo "# exclude"
+rm -rf "$XDG_STATE_HOME" "$XDG_CONFIG_HOME/gnome-restore"
+login
+run gnome-text-editor
+wait_for 20 windows 1
+run gnome-calculator
+wait_for 20 windows 2
+daemon
+# excluded while the daemon runs: it must pick the list up by itself
+"$src/bin/gnome-restore" exclude org.gnome.Calculator >/dev/null
+check "windows marks the excluded app" "org.gnome.Calculator 1 excluded" \
+	"$("$src/bin/gnome-restore" windows | awk '$1 == "org.gnome.Calculator" { print $1, $2, $3 }')"
+wait_for 40 saved || true
+saved_classes() {
+	python3 -I -c 'import json, sys; print(" ".join(sorted(w["wm_class"] for w in json.load(open(sys.argv[1]))["windows"])))' "$state"
+}
+check "excluded app not saved" "org.gnome.TextEditor" "$(saved_classes 2>/dev/null)"
+
 exit "$fail"

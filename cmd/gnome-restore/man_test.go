@@ -22,3 +22,17 @@ func TestManPageDocumentsFlags(t *testing.T) {
 		}
 	})
 }
+
+// Every command is documented in the man page, as a .TP entry.
+func TestManPageDocumentsCommands(t *testing.T) {
+	b, err := os.ReadFile("../../gnome-restore.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	man := string(b)
+	for name := range commands {
+		if !strings.Contains(man, ".TP\n.B "+name+"\n") && !strings.Contains(man, ".TP\n.BI "+name+" ") {
+			t.Errorf("command %s is not documented in gnome-restore.1", name)
+		}
+	}
+}

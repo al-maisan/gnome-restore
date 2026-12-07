@@ -43,6 +43,22 @@ session is ending.
 Apps themselves are not started (except terminals). Use GNOME autostart and
 each app's own "continue where you left off" setting for that.
 
+## Leaving apps out
+
+Apps you arrange by hand, or that place their own windows, can be left
+out: their windows are then never saved or restored (and excluded
+terminals are not opened). The running daemon picks up changes at once.
+
+```sh
+gnome-restore windows               # the apps with open windows (by wm_class)
+gnome-restore exclude slack zoom    # leave them out
+gnome-restore exclude               # print the list
+gnome-restore include zoom          # take one back
+```
+
+The list is `~/.config/gnome-restore/exclude`, one app per line, `#` for
+comments; you can also edit it by hand.
+
 ## Limits
 
 - gnome-terminal working directories and tabs are not restored; terminals open in `$HOME`.
