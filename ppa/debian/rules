@@ -1,0 +1,46 @@
+#!/usr/bin/make -f
+# ppa/build-ppa.sh copies this dir into the source tree, adds deb-layout.sh
+# to it and fills in @COMMIT@.
+
+include /usr/share/dpkg/pkg-info.mk
+
+# Offline build with the vendored modules and the distro's Go.
+export GOFLAGS := -mod=vendor -trimpath
+export GOPROXY := off
+export GOTOOLCHAIN := local
+export GOCACHE := $(CURDIR)/.gocache
+export GOPATH := $(CURDIR)/.gopath
+export CGO_ENABLED := 0
+
+# Build time = changelog date, so a rebuild gives the same binary.
+BUILD_TIME := $(shell date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -X main.version=v$(DEB_VERSION_UPSTREAM) -X main.commit=@COMMIT@ -X main.buildTime=$(BUILD_TIME)
+DEST := debian/gnome-restore
+MAN_DATE := $(shell date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%d)
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	rm -rf bin .gocache .gopath
+
+override_dh_auto_build:
+	go build -ldflags '$(LDFLAGS)' -o bin/gnome-restore ./cmd/gnome-restore
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	go test ./...
+endif
+
+override_dh_auto_install:
+	debian/deb-layout.sh $(CURDIR)/$(DEST) bin/gnome-restore $(DEB_VERSION_UPSTREAM) $(MAN_DATE)
+
+# Ship the user unit, enable it for nobody: each user turns it on.
+override_dh_installsystemduser:
+	dh_installsystemduser --no-enable
+
+override_dh_dwz:
+
+# Uncompressed, so the README renders with its logo and links.
+override_dh_compress:
+	dh_compress -X.md -X.svg

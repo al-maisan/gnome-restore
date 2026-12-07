@@ -19,6 +19,8 @@ const (
 	iface      = busName
 	shellName  = "org.gnome.Shell"
 	smPath     = "/org/gnome/SessionManager"
+	busDaemon  = "org.freedesktop.DBus"
+	busPath    = "/org/freedesktop/DBus"
 	smIface    = "org.gnome.SessionManager"
 	// maxReply bounds the JSON we are willing to parse.
 	maxReply = 4 << 20
@@ -45,14 +47,14 @@ func (c *Client) Close() error { return c.conn.Close() }
 // Ready reports whether the extension is enabled and on the bus.
 func (c *Client) Ready(ctx context.Context) (bool, error) {
 	var ok bool
-	err := c.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, busName).Store(&ok)
+	err := c.conn.BusObject().CallWithContext(ctx, busDaemon+".NameHasOwner", 0, busName).Store(&ok)
 	return ok, err
 }
 
 // ShellPID returns gnome-shell's PID; it changes with every login.
 func (c *Client) ShellPID(ctx context.Context) (uint32, error) {
 	var pid uint32
-	err := c.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixProcessID", 0, shellName).Store(&pid)
+	err := c.conn.BusObject().CallWithContext(ctx, busDaemon+".GetConnectionUnixProcessID", 0, shellName).Store(&pid)
 	return pid, err
 }
 
@@ -60,11 +62,18 @@ func (c *Client) ShellPID(ctx context.Context) (uint32, error) {
 // ending the session (logout, shutdown, reboot). gnome-session emits the
 // signal before apps are stopped and needs no reply, so a stuck daemon
 // cannot delay a logout. Only the current owner of org.gnome.SessionManager
-// is listened to, so another process cannot fake the signal.
+// is listened to, so another process cannot fake the signal; the owner is
+// followed, so gnome-session may also appear on the bus later.
 func (c *Client) SessionOver(ctx context.Context) (<-chan struct{}, error) {
-	var owner string
-	if err := c.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, smIface).Store(&owner); err != nil {
-		return nil, fmt.Errorf("gnome-session not on the session bus: %w", err)
+	// Subscribe before asking for the owner, so no change is missed.
+	if err := c.conn.AddMatchSignal(
+		dbus.WithMatchSender(busDaemon),
+		dbus.WithMatchObjectPath(busPath),
+		dbus.WithMatchInterface(busDaemon),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, smIface),
+	); err != nil {
+		return nil, fmt.Errorf("subscribe to NameOwnerChanged: %w", err)
 	}
 	if err := c.conn.AddMatchSignal(
 		dbus.WithMatchSender(smIface),
@@ -74,19 +83,38 @@ func (c *Client) SessionOver(ctx context.Context) (<-chan struct{}, error) {
 	); err != nil {
 		return nil, fmt.Errorf("subscribe to SessionOver: %w", err)
 	}
-	sigs := make(chan *dbus.Signal, 8)
+	sigs := make(chan *dbus.Signal, 32)
 	c.conn.Signal(sigs)
+	var owner string // "" while gnome-session is not on the bus
+	if err := c.conn.BusObject().CallWithContext(ctx, busDaemon+".GetNameOwner", 0, smIface).Store(&owner); err != nil {
+		owner = ""
+	}
 	over := make(chan struct{})
 	go func() {
-		for sig := range sigs {
-			if sig.Sender == owner && sig.Path == smPath && sig.Name == smIface+".SessionOver" {
-				close(over)
-				c.conn.RemoveSignal(sigs)
-				return
-			}
-		}
+		watchSessionOver(owner, sigs)
+		close(over)
+		c.conn.RemoveSignal(sigs)
 	}()
 	return over, nil
+}
+
+// watchSessionOver returns once the owner of org.gnome.SessionManager, as
+// <owner> starts and NameOwnerChanged updates it, emits SessionOver, or when
+// <sigs> is closed.
+func watchSessionOver(owner string, sigs <-chan *dbus.Signal) {
+	for sig := range sigs {
+		switch {
+		case sig.Sender == busDaemon && sig.Path == busPath && sig.Name == busDaemon+".NameOwnerChanged":
+			if len(sig.Body) == 3 {
+				name, _ := sig.Body[0].(string)
+				if newOwner, ok := sig.Body[2].(string); ok && name == smIface {
+					owner = newOwner
+				}
+			}
+		case owner != "" && sig.Sender == owner && sig.Path == smPath && sig.Name == smIface+".SessionOver":
+			return
+		}
+	}
 }
 
 // List returns all normal windows and the workspace mode.

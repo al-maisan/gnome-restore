@@ -3,6 +3,6 @@
   "name": "gnome-restore helper",
   "description": "D-Bus bridge for the gnome-restore daemon: lists windows and moves them to their saved workspace, position and size. Does nothing on its own.",
   "url": "https://github.com/al-maisan/gnome-restore",
-  "shell-version": ["51"],
+  "shell-version": ["50", "51"],
   "version": 1
 }

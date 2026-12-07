@@ -1,0 +1,2 @@
+# Go with CGO_ENABLED=0: no C libraries are linked, so none can miss a security update.
+gnome-restore: statically-linked-binary [usr/bin/gnome-restore]

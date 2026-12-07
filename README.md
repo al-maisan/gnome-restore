@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="gnome-restore logo: three cascaded windows inside a circular arrow" width="160">
+  </picture>
+</p>
+
 # gnome-restore
 
 Puts your windows back after you log in to GNOME: same workspace, monitor,
@@ -51,34 +58,21 @@ Design notes: [docs/design.md](docs/design.md).
 
 ## Install
 
-Requires Go ≥ 1.26 and GNOME Shell 51.
-
-```sh
-make install PREFIX=$HOME/.local USERUNITDIR=$HOME/.config/systemd/user
-```
-
-Then log out and back in (GNOME on Wayland only discovers new extensions at
-login) and run:
+Needs GNOME Shell 50 or 51. Ubuntu 26.04/26.10 (PPA), Fedora 44/45 (COPR),
+`.deb` and archives for amd64 and arm64:
+[docs/install.md](docs/install.md). Then, after logging out and back in
+once:
 
 ```sh
 gnome-extensions enable gnome-restore@al-maisan.github.io && systemctl --user enable --now gnome-restore.service
 ```
 
-System-wide / packaging: `make install PREFIX=/usr DESTDIR=…` installs
-`/usr/bin/gnome-restore`, the extension under
-`/usr/share/gnome-shell/extensions/` and the unit under
-`/usr/lib/systemd/user/`.
-
-Logs: `journalctl --user -u gnome-restore` (add `-debug` to `ExecStart` for more).
+Logs: `journalctl --user -u gnome-restore` (add `-debug` to `ExecStart` for
+more). See also `man gnome-restore`.
 
 ## Development
 
-```sh
-make test    # unit tests with the race detector
-make lint    # gofmt, go vet, staticcheck
-make vuln    # govulncheck
-make build   # bin/gnome-restore with version, commit and build time
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
