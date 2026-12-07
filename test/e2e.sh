@@ -135,7 +135,7 @@ check "Place rejects bad input" yes "$(gdbus call "${D[@]}" $M.Place "$id" '{"wo
 check "Place rejects unknown windows" yes "$(gdbus call "${D[@]}" $M.Place nope "$(printf '{"workspace":0,"monitor":0,"x":1,"y":1,"width":10,"height":10,"maximized":false,"fullscreen":false,"above":false,"sticky":false}')" >/dev/null 2>&1 && echo no || echo yes)"
 stop_all
 
-echo "# save, log in again, restore (dynamic workspaces, windows out of order)"
+echo "# save, log in again, restore (windows out of order)"
 rm -rf "$XDG_STATE_HOME"
 login
 run gnome-text-editor
@@ -159,9 +159,15 @@ login
 # the calculator's workspace (2) is not reachable until the editors are back
 run gnome-calculator
 wait_for 20 windows 1
+dynamic=$(snap | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["dynamic_workspaces"])')
+echo "# dynamic workspaces: $dynamic"
 daemon
 sleep 3
-check "window for an unreachable workspace waits" "Calculator 0" "$(layout | cut -d' ' -f1-2)"
+if [[ $dynamic == True ]]; then
+	check "window for an unreachable workspace waits" "Calculator 0" "$(layout | cut -d' ' -f1-2)"
+else
+	check "fixed workspaces: window placed at once" "Calculator 2" "$(layout | cut -d' ' -f1-2)"
+fi
 run gnome-text-editor
 wait_for 20 windows 2
 run gnome-text-editor --new-window
