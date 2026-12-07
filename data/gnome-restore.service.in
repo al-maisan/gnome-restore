@@ -1,0 +1,14 @@
+[Unit]
+Description=Save GNOME window layout and restore it after login
+Documentation=https://github.com/al-maisan/gnome-restore
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=@BINDIR@/gnome-restore
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
