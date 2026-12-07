@@ -141,6 +141,20 @@ func TestRunStopsSavingWhenSessionEnds(t *testing.T) {
 	}
 }
 
+func TestRunDoesNotMarkRestoredWhenSessionEnds(t *testing.T) {
+	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{}}
+	st := &memStore{st: state.State{Session: "old", Windows: []window.Window{win("o1", "brave", "Mail", 1, 3)}}}
+	var started []string
+	d := testDaemon(sh, st, "new", &started)
+	ending := make(chan struct{})
+	close(ending)
+	d.Ending = ending
+	runFor(d, 50*time.Millisecond)
+	if st.saves != 0 || st.st.Session != "old" {
+		t.Fatalf("state written after session end: %+v", st.st)
+	}
+}
+
 func TestRunSavesWhileSessionRuns(t *testing.T) {
 	sh := &fakeShell{listOK: true, placed: map[string]window.Geometry{},
 		wins: []window.Window{win("n1", "brave", "Mail", 1, 0)}}

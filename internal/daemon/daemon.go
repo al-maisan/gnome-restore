@@ -90,10 +90,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		// mark this login as restored so a daemon restart does not move windows again
-		st.Session = d.Session
-		if err := d.Store.Save(st); err != nil {
-			d.Log.Error("save failed", "err", err)
+		// mark this login as restored so a daemon restart does not move
+		// windows again; never write once the session is ending
+		if !d.ending() {
+			st.Session = d.Session
+			if err := d.Store.Save(st); err != nil {
+				d.Log.Error("save failed", "err", err)
+			}
 		}
 	} else if st.Session == d.Session {
 		d.Log.Info("layout already restored in this session")

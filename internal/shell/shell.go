@@ -59,9 +59,15 @@ func (c *Client) ShellPID(ctx context.Context) (uint32, error) {
 // SessionOver returns a channel that is closed when gnome-session starts
 // ending the session (logout, shutdown, reboot). gnome-session emits the
 // signal before apps are stopped and needs no reply, so a stuck daemon
-// cannot delay a logout.
-func (c *Client) SessionOver() (<-chan struct{}, error) {
+// cannot delay a logout. Only the current owner of org.gnome.SessionManager
+// is listened to, so another process cannot fake the signal.
+func (c *Client) SessionOver(ctx context.Context) (<-chan struct{}, error) {
+	var owner string
+	if err := c.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, smIface).Store(&owner); err != nil {
+		return nil, fmt.Errorf("gnome-session not on the session bus: %w", err)
+	}
 	if err := c.conn.AddMatchSignal(
+		dbus.WithMatchSender(smIface),
 		dbus.WithMatchObjectPath(smPath),
 		dbus.WithMatchInterface(smIface),
 		dbus.WithMatchMember("SessionOver"),
@@ -73,7 +79,7 @@ func (c *Client) SessionOver() (<-chan struct{}, error) {
 	over := make(chan struct{})
 	go func() {
 		for sig := range sigs {
-			if sig.Path == smPath && sig.Name == smIface+".SessionOver" {
+			if sig.Sender == owner && sig.Path == smPath && sig.Name == smIface+".SessionOver" {
 				close(over)
 				c.conn.RemoveSignal(sigs)
 				return

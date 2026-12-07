@@ -82,7 +82,7 @@ func run(log *slog.Logger, path string) error {
 	if err != nil {
 		return err
 	}
-	ending, err := client.SessionOver()
+	ending, err := client.SessionOver(ctx)
 	if err != nil {
 		return err
 	}
